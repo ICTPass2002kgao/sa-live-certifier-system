@@ -1,0 +1,473 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}LiveCertifier SA | Live Verification{% endblock %}
+{% block extra_head%}
+
+    <style>
+        /*
+        * These styles are specific to the live verification page.
+        * They handle the layout of the two panels and the cam-container.
+        */
+        .live-verification-section {
+            padding: 80px 0;
+            background-color: var(--light-grey);
+            min-height: 80vh;
+        }
+
+        .live-content-container {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 30px;
+            padding: 30px;
+            background-color: var(--white);
+            border-radius: 15px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
+        }
+
+        .details-panel,
+        .live-cam-panel {
+            flex: 1;
+            min-width: 300px;
+            padding: 20px;
+            background: var(--white);
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
+        }
+
+        .details-panel {
+            background-color: var(--white);
+            color: var(--black);
+        }
+
+        .live-cam-panel {
+            background-color: var(--dark-blue);
+            color: var(--white);
+        }
+
+        .summary-details {
+            margin-bottom: 30px;
+        }
+        
+        .detail-item {
+            margin-bottom: 15px;
+            font-size: 1.1rem;
+        }
+        
+        .detail-item i {
+            margin-right: 10px;
+        }
+
+        .subsection-title {
+            font-size: 1.5rem;
+            font-weight: 600;
+            margin-top: 20px;
+            margin-bottom: 15px;
+            color: var(--dark-blue);
+        }
+
+        .document-preview-container {
+            margin-top: 15px;
+            border: 2px dashed var(--sky-blue);
+            padding: 10px;
+            border-radius: 8px;
+            background-color:var(--white);
+            text-align: center;
+        }
+
+        #document-preview {
+            max-width: 100%;
+            height: auto;
+            max-height: 250px;
+            border-radius: 4px;
+        }
+
+        .cam-container {
+            position: relative;
+            width: 100%;
+            padding-bottom: 75%; /* 4:3 Aspect Ratio */
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 12px;
+            background-color: #000;
+        }
+
+        #live-webcam-feed,
+        #verification-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            border-radius: 12px;
+        }
+
+        #live-webcam-feed,
+        #verification-canvas {
+            transform: scaleX(-1); /* Flip horizontally for a mirror effect on both video and canvas */
+        }
+        
+        #verification-canvas {
+            z-index: 2;
+        }
+
+        #cam-status {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 15px;
+            border-radius: 6px;
+            z-index: 3;
+            text-align: center;
+        }
+
+        #scanner-line, #scanner-text {
+            position: absolute;
+            left: 0;
+            width: 100%;
+            z-index: 4;
+            display: none;
+        }
+        
+        #scanner-line {
+            height: 3px;
+            background: linear-gradient(90deg, transparent, var(--sky-blue), transparent);
+            box-shadow: 0 0 15px var(--sky-blue);
+            animation: scan 2s infinite linear;
+        }
+        
+        #scanner-text {
+            top: 10px;
+            text-align: center;
+            color: var(--sky-blue);
+            font-weight: bold;
+        }
+
+        @keyframes scan {
+            0% { transform: translateY(0); }
+            50% { transform: translateY(calc(100% - 3px)); }
+            100% { transform: translateY(0); }
+        }
+
+        /* Responsive adjustments */
+        @media (max-width: 900px) {
+            .live-content-container {
+                flex-direction: column;
+            }
+        }
+
+        /* Toast styles for notifications */
+        .toast-container {
+            z-index: 1050;
+        }
+        .toast {
+            border-radius: 8px;
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+        }
+        .toast.text-bg-primary { background-color: var(--sky-blue) !important; color: var(--white) !important; }
+        .toast.text-bg-success { background-color: var(--green) !important; color: var(--white) !important; }
+        .toast.text-bg-danger { background-color: #dc3545 !important; color: var(--white) !important; }
+        .toast.text-bg-warning { background-color: #ffc107 !important; color: var(--black) !important; }
+
+        .btn-close-white {
+            filter: invert(1) grayscale(100%) brightness(200%);
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" integrity="sha384-geWbfjL9Q7aT1yW5l52D0qR2bU7G2I4A1GgL5E2Q1C1J4Gz9V1S5A2gL5U5V9b5E" crossorigin="anonymous"></script>
+
+{% endblock%}
+
+{% block content %}
+<section class="live-verification-section">
+    <div class="container live-content-container">
+        
+        <div class="details-panel">
+            <h2 class="section-title-small">Verification Summary</h2>
+            <p class="subtitle">Please confirm your details before starting the live verification process.</p>
+
+            <div class="summary-details">
+                <div class="detail-item">
+                    <i class="fas fa-file-alt sky-blue-accent"></i>
+                    <strong>Document Type:</strong>
+                    <span id="display-document-type">{{ document_type|default:"N/A" }}</span>
+                </div>
+                <div class="detail-item">
+                    <i class="fas fa-envelope sky-blue-accent"></i>
+                    <strong>Delivery Email:</strong>
+                    <span id="display-email">{{ delivery_email|default:"N/A" }}</span>
+                </div>
+            </div>
+            
+            <h3 class="subsection-title">Uploaded Document Preview</h3>
+            <div class="document-preview-container">
+                <img id="document-preview" src="{% static 'images/document-placeholder.png' %}" alt="Uploaded Document Preview" class="img-fluid">
+                <p class="text-muted mt-2">The primary document image is ready for comparison.</p>
+            </div>
+            
+            <button id="start-cam-btn" class="btn btn-primary mt-4 full-width-btn">
+                Proceed to Live Verification <i class="fas fa-video"></i>
+            </button>
+        </div>
+
+        <div class="live-cam-panel">
+            <h2 class="section-title-small">Live Biometric Verification</h2>
+            <p id="cam-hint" class="upload-hint">Click "Proceed" to allow camera access and begin face verification.</p>
+            
+            <div class="cam-container">
+                <video id="live-webcam-feed" autoplay playsinline muted></video>
+                <canvas id="verification-canvas"></canvas>
+                
+                <div id="cam-status" class="alert alert-warning">
+                    <i class="fas fa-camera-retro"></i> Awaiting camera access...
+                </div>
+            </div>
+            
+            <div id="verification-controls" style="display:none;">
+                <button id="capture-btn" class="btn primary-btn mt-3 full-width-btn">
+                    Capture for Verification <i class="fas fa-camera"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div class="toast-container position-fixed bottom-0 end-0 p-3">
+    <div id="verification-toast" class="toast" role="alert" aria-live="assertive" aria-atomic="true">
+        <div class="toast-body d-flex justify-content-between align-items-center">
+            <span id="toast-message"></span>
+            <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
+        </div>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const videoElement = document.getElementById('live-webcam-feed');
+    const camHint = document.getElementById('cam-hint');
+    const camStatus = document.getElementById('cam-status');
+    const startCamBtn = document.getElementById('start-cam-btn');
+    const verificationControls = document.getElementById('verification-controls');
+    const documentPreviewImg = document.getElementById('document-preview');
+    const captureBtn = document.getElementById('capture-btn');
+
+    const canvas = document.getElementById('verification-canvas');
+    const context = canvas.getContext('2d');
+
+    // --- Retrieve Data from sessionStorage ---
+    const email = sessionStorage.getItem('delivery_email');
+    const docType = sessionStorage.getItem('document_type');
+    const uploadedFileUrl = sessionStorage.getItem('uploaded_file_url');
+
+    console.log("Debug - Retrieved from sessionStorage:");
+    console.log("Email:", email);
+    console.log("Document Type:", docType);
+    console.log("Uploaded File URL:", uploadedFileUrl);
+
+    if (email) {
+        document.getElementById('display-email').textContent = email;
+    }
+    if (docType) {
+        document.getElementById('display-document-type').textContent = docType;
+    }
+    if (uploadedFileUrl) {
+        // If it's a full URL, we need to construct the proper path for preview
+        if (uploadedFileUrl.includes('/temp_uploads/')) {
+            documentPreviewImg.src = uploadedFileUrl;
+        } else {
+            // If it's just a filename, construct the full URL
+            documentPreviewImg.src = `/temp_uploads/${uploadedFileUrl}`;
+        }
+    } else {
+        console.error("No uploaded file URL found in sessionStorage. Using placeholder.");
+    }
+    
+    // Helper function to extract filename from URL
+    function extractFilename(url) {
+        if (!url) return null;
+        // If it's a full URL, get the last part after the last slash
+        // If it's just a filename, return as is
+        return url.split('/').pop();
+    }
+
+    // Helper function to get CSRF token
+    function getCookie(name) {
+        let cookieValue = null;
+        if (document.cookie && document.cookie !== '') {
+            const cookies = document.cookie.split(';');
+            for (let i = 0; i < cookies.length; i++) {
+                const cookie = cookies[i].trim();
+                if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                    cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                    break;
+                }
+            }
+        }
+        return cookieValue;
+    }
+
+    // --- MediaPipe and Scanner Animation Logic ---
+    const faceMesh = new FaceMesh({locateFile: (file) => {
+      return `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`;
+    }});
+    
+    faceMesh.setOptions({
+        maxNumFaces: 1,
+        refineLandmarks: true,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5
+    });
+
+    faceMesh.onResults(onResults);
+
+    function onResults(results) {
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        
+        if (results.multiFaceLandmarks) {
+            for (const landmarks of results.multiFaceLandmarks) {
+                drawConnectors(context, landmarks, FACEMESH_TESSELATION, {color: 'rgba(0, 191, 255, 0.7)', lineWidth: 1});
+                drawConnectors(context, landmarks, FACEMESH_RIGHT_EYE, {color: 'rgba(0, 191, 255, 0.7)', lineWidth: 1});
+                drawConnectors(context, landmarks, FACEMESH_LEFT_EYE, {color: 'rgba(0, 191, 255, 0.7)', lineWidth: 1});
+                drawConnectors(context, landmarks, FACEMESH_LIPS, {color: 'rgba(0, 191, 255, 0.7)', lineWidth: 1});
+            }
+        }
+    }
+
+    async function startWebcam() {
+        startCamBtn.disabled = true;
+        camStatus.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Requesting camera access...';
+        camStatus.className = 'alert alert-info';
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ 
+                video: { facingMode: "user" }
+            });
+            
+            videoElement.srcObject = stream;
+            
+            videoElement.onloadedmetadata = () => {
+                videoElement.play();
+                camStatus.style.display = 'none';
+                
+                canvas.width = videoElement.videoWidth;
+                canvas.height = videoElement.videoHeight;
+
+                async function onFrame() {
+                    if (!videoElement.paused && !videoElement.ended) {
+                        await faceMesh.send({image: videoElement});
+                    }
+                    requestAnimationFrame(onFrame);
+                }
+                onFrame();
+                
+                startCamBtn.style.display = 'none';
+                videoElement.classList.add('active');
+            };
+
+            camHint.innerText = 'Ensure your face matches the document photo.';
+            verificationControls.style.display = 'block';
+            
+        } catch (err) {
+            console.error("Camera access denied or failed:", err);
+            camStatus.innerHTML = '<i class="fas fa-exclamation-triangle"></i> ERROR: Camera access denied. Please allow camera permissions.';
+            camStatus.className = 'alert alert-danger';
+            startCamBtn.disabled = false;
+        }
+    }
+    
+    startCamBtn.addEventListener('click', startWebcam);
+
+    // --- Capture Button Logic with Toasts ---
+    captureBtn.addEventListener('click', async () => {
+        if (videoElement.readyState !== videoElement.HAVE_ENOUGH_DATA) {
+            showToast('Camera not ready. Please wait a moment.', 'warning');
+            return;
+        }
+
+        captureBtn.disabled = true;
+        showToast('Verifying and Certifying Document...', 'primary');
+
+        try {
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = videoElement.videoWidth;
+            tempCanvas.height = videoElement.videoHeight;
+            const tempContext = tempCanvas.getContext('2d');
+            tempContext.drawImage(videoElement, 0, 0, tempCanvas.width, tempCanvas.height);
+            
+            const liveFaceBlob = await new Promise(resolve => tempCanvas.toBlob(resolve, 'image/jpeg'));
+            const liveFaceFile = new File([liveFaceBlob], "live_face.jpg", {type: "image/jpeg"});
+
+            const uploadedFileUrl = sessionStorage.getItem('uploaded_file_url');
+            const documentType = sessionStorage.getItem('document_type');
+            const deliveryEmail = sessionStorage.getItem('delivery_email');
+            const filename = extractFilename(uploadedFileUrl);
+
+            if (!filename) {
+                throw new Error("Could not extract filename from uploaded file URL");
+            }
+
+            const formData = new FormData();
+            formData.append('live_face', liveFaceFile);
+            formData.append('document_type', documentType);
+            formData.append('uploaded_file_url', filename);
+            
+            if (deliveryEmail) {
+                formData.append('delivery_email', deliveryEmail);
+            }
+
+            const csrftoken = getCookie('csrftoken');
+            
+            const response = await fetch('/certify/', {
+                method: 'POST',
+                headers: {
+                    'X-CSRFToken': csrftoken,
+                },
+                body: formData
+            });
+
+            const data = await response.json();
+
+            if (response.ok) {
+                showToast(`${data.message}`, 'success');
+                const downloadLink = document.createElement('a');
+                downloadLink.href = data.pdf_path;
+                downloadLink.className = "btn btn-success mt-3 full-width-btn";
+                downloadLink.innerHTML = 'Download Certified PDF <i class="fas fa-download"></i>';
+                document.querySelector('.live-cam-panel').appendChild(downloadLink);
+                
+                sessionStorage.clear();
+            } else {
+                showToast(`${data.message}`, 'danger');
+            }
+
+        } catch (error) {
+            console.error("Certification Error:", error);
+            showToast(`An unexpected error occurred: ${error.message}. Please try again.`, 'danger');
+        } finally {
+            captureBtn.disabled = false;
+        }
+    });
+
+    // New helper function to show and manage the toast
+    function showToast(message, type) {
+        const toastElement = document.getElementById('verification-toast');
+        const toastMessage = document.getElementById('toast-message');
+        
+        toastMessage.innerText = message;
+        
+        toastElement.classList.remove('text-bg-primary', 'text-bg-success', 'text-bg-warning', 'text-bg-danger');
+        toastElement.classList.add(`text-bg-${type}`);
+        
+        const toast = new bootstrap.Toast(toastElement);
+        toast.show();
+    }
+});
+</script>
+{% endblock %}

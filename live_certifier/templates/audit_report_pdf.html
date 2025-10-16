@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>LiveCertifier Audit Report</title>
+    <style>
+        /* Base Bootstrap-inspired styling */
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            color: #212529; /* Dark text */
+        }
+
+        h1 {
+            color: #007bff; /* Primary blue */
+            text-align: center;
+            font-size: 24px;
+            border-bottom: 2px solid #007bff;
+            padding-bottom: 10px;
+            margin-bottom: 20px;
+        }
+
+        p {
+            font-size: 14px;
+            text-align: right;
+            margin-bottom: 30px;
+            color: #6c757d; /* Secondary text color */
+        }
+        
+        /* Table classes mimicking Bootstrap */
+        .table {
+            width: 100%;
+            margin-bottom: 1rem;
+            color: #212529;
+            border-collapse: collapse;
+            font-size: 14px; /* Slightly smaller text for compact rows */
+        }
+
+        .table th,
+        .table td {
+            padding: 0.5rem; /* Reduced padding for smaller rows */
+            vertical-align: top;
+            border-top: 1px solid #dee2e6;
+            text-align: left;
+        }
+
+        .table thead th {
+            vertical-align: bottom;
+            border-bottom: 2px solid #dee2e6;
+            background-color: #e9ecef; /* Light gray for header */
+            font-weight: bold;
+        }
+
+        /* Striped rows style */
+        .table-striped tbody tr:nth-of-type(odd) {
+            background-color: rgba(0, 0, 0, 0.05); /* Very light gray for odd rows */
+        }
+
+        /* Status cell styling */
+        .status-cell {
+            font-weight: 600; /* Slightly bolder */
+        }
+
+        .status-verified {
+            color: #28a745; /* Success green */
+        }
+
+        .status-failed {
+            color: #dc3545; /* Danger red */
+        }
+
+    </style>
+</head>
+<body>
+    
+
+    <h1>LiveCertifier SA - Audit Report</h1>
+    <p>Report generated on: {{ Datetime.now|date:"F j, Y, P" }}</p>
+
+    <table class="table table-striped">
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Document Type</th>
+                <th>Verification Date</th>
+                <th>Status</th>
+                <th>Prediction</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for report in audit_reports %}
+            <tr>
+                <td>{{ report.id }}</td>
+                <td>{{ report.document_type }}</td>
+                <td>{{ report.verification_date|date:"F j, Y, P" }}</td>
+                <td class="status-cell {% if report.is_verified %}status-verified{% else %}status-failed{% endif %}">
+                    {% if report.is_verified %}
+                        Verified
+                    {% else %}
+                        Failed
+                    {% endif %}
+                </td>
+                <td>{{ report.prediction_status }}</td>
+            </tr>
+            {% empty %}
+            <tr>
+                <td colspan="5" style="text-align: center;">No certified documents found.</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+</body>
+</html>
