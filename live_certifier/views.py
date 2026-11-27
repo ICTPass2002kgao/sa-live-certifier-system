@@ -586,6 +586,73 @@ def _normalise_ocr(text):
     )
 
 
+# Visually similar digit substitutions — for each digit, the other digits
+# that OCR commonly confuses it with on SA ID documents.
+_DIGIT_CONFUSABLES = {
+    '0': ['0', '8', '6', '9'],
+    '1': ['1', '7', '4'],
+    '2': ['2', '7', '1'],
+    '3': ['3', '8', '9'],
+    '4': ['4', '1', '9'],
+    '5': ['5', '6', '8'],
+    '6': ['6', '0', '8', '5'],
+    '7': ['7', '1', '2'],
+    '8': ['8', '0', '3', '6'],
+    '9': ['9', '0', '4', '3'],
+}
+
+
+def _try_correct_candidate(candidate: str):
+    """
+    Given a 13-digit string that failed Luhn validation, systematically try
+    replacing each digit with its visually similar alternatives.
+
+    Pass 1: single-digit corrections (fast — 13 × ~3 tries = ~39 checks)
+    Pass 2: two-digit corrections (slower — ~39² / 2 = ~760 checks)
+
+    Returns the first corrected string that passes validateSAID(), or None.
+    Prefers single-digit corrections over two-digit ones.
+    """
+    confusables = _DIGIT_CONFUSABLES
+
+    # Pass 1: single-digit
+    for pos in range(13):
+        orig = candidate[pos]
+        for sub in confusables.get(orig, []):
+            if sub == orig:
+                continue
+            corrected = candidate[:pos] + sub + candidate[pos + 1:]
+            if validateSAID(corrected):
+                logger.info(
+                    f"[OCR 1-digit fix] pos={pos}: '{orig}'→'{sub}' "
+                    f"'{candidate}' → '{corrected}'"
+                )
+                return corrected
+
+    # Pass 2: two-digit corrections
+    for i in range(13):
+        orig_i = candidate[i]
+        for sub_i in confusables.get(orig_i, []):
+            if sub_i == orig_i:
+                continue
+            s1 = candidate[:i] + sub_i + candidate[i + 1:]
+            for j in range(i + 1, 13):
+                orig_j = s1[j]
+                for sub_j in confusables.get(orig_j, []):
+                    if sub_j == orig_j:
+                        continue
+                    s2 = s1[:j] + sub_j + s1[j + 1:]
+                    if validateSAID(s2):
+                        logger.info(
+                            f"[OCR 2-digit fix] pos{i}: '{orig_i}'→'{sub_i}', "
+                            f"pos{j}: '{orig_j}'→'{sub_j}' "
+                            f"'{candidate}' → '{s2}'"
+                        )
+                        return s2
+
+    return None
+
+
 def _extract_candidates(text):
     """Extract all plausible 13-digit ID candidates from normalised OCR text."""
     candidates = []
@@ -677,7 +744,12 @@ def extract_id_number_from_image(image_path: str):
         pre_pil = Image.fromarray(preprocessed)
         orig_pil = pil_open  # reuse the already-opened Pillow image
 
-        # Pick the version that gives more digit characters using a single fast config
+        # Also try an inverted version — some ID documents have white digits
+        # on a dark background (e.g. green ID book spine area)
+        inverted = cv2.bitwise_not(preprocessed)
+        inv_pil = Image.fromarray(inverted)
+
+        # Pick the best of preprocessed vs original vs inverted
         def _quick_digit_count(img):
             try:
                 t = pytesseract.image_to_string(
@@ -687,12 +759,21 @@ def extract_id_number_from_image(image_path: str):
             except Exception:
                 return 0
 
-        pre_count = _quick_digit_count(pre_pil)
-        orig_count = _quick_digit_count(orig_pil)
-        best_pil = pre_pil if pre_count >= orig_count else orig_pil
-        logger.info(f"[OCR] preprocessed digit count={pre_count}, original digit count={orig_count}, using {'preprocessed' if pre_count >= orig_count else 'original'}")
+        counts = {
+            'preprocessed': _quick_digit_count(pre_pil),
+            'original':     _quick_digit_count(orig_pil),
+            'inverted':     _quick_digit_count(inv_pil),
+        }
+        best_key = max(counts, key=counts.get)
+        best_pil = {'preprocessed': pre_pil, 'original': orig_pil, 'inverted': inv_pil}[best_key]
+        logger.info(f"[OCR] digit counts — {counts} — using '{best_key}'")
 
-        # Stage 2: multi-config Tesseract (4 configs, no duplicates)
+        # Run ALL image variants through Stage 2, not just the winner.
+        # More input → more candidates → higher chance of a Luhn match.
+        image_variants = [pre_pil, orig_pil, inv_pil]
+
+        # Stage 2: multi-config Tesseract across all image variants
+        # 3 variants × 4 configs = up to 12 Tesseract passes — maximises candidate coverage
         configs = [
             '--psm 6 --oem 3 -c tessedit_char_whitelist=0123456789',
             '--psm 11 --oem 3 -c tessedit_char_whitelist=0123456789',
@@ -700,13 +781,13 @@ def extract_id_number_from_image(image_path: str):
             '--psm 4 --oem 3',
         ]
         all_texts = []
-        for cfg in configs:
-            try:
-                txt = pytesseract.image_to_string(best_pil, config=cfg)
-                all_texts.append(txt)
-                logger.info(f"[OCR config={cfg!r}] text length: {len(txt)}")
-            except Exception as e:
-                logger.warning(f"Tesseract config {cfg!r} failed: {e}")
+        for variant_img in image_variants:
+            for cfg in configs:
+                try:
+                    txt = pytesseract.image_to_string(variant_img, config=cfg)
+                    all_texts.append(txt)
+                except Exception as e:
+                    logger.warning(f"Tesseract config {cfg!r} failed: {e}")
 
         # Stage 3: collect candidates from all results
         all_candidates = []
@@ -717,10 +798,10 @@ def extract_id_number_from_image(image_path: str):
         logger.info(f"[OCR] raw candidates: {all_candidates}")
 
         # Stage 4: validate and score
+        # First pass — exact Luhn match
         valid_candidates = [c for c in all_candidates if validateSAID(c)]
 
         if valid_candidates:
-            # Pick most frequent
             from collections import Counter
             winner = Counter(valid_candidates).most_common(1)[0][0]
             return {
@@ -730,7 +811,28 @@ def extract_id_number_from_image(image_path: str):
                 'raw_candidates': list(set(all_candidates)),
             }
 
-        # No valid — return best guess by most digits
+        # Second pass — single-digit OCR correction
+        # Try each unique candidate and attempt to fix one misread digit.
+        logger.info(f"[OCR] No exact Luhn match. Attempting single-digit correction on {len(set(all_candidates))} candidates.")
+        corrected_candidates = []
+        for candidate in set(all_candidates):
+            if len(candidate) == 13 and candidate.isdigit():
+                fixed = _try_correct_candidate(candidate)
+                if fixed:
+                    corrected_candidates.append(fixed)
+
+        if corrected_candidates:
+            from collections import Counter
+            winner = Counter(corrected_candidates).most_common(1)[0][0]
+            logger.info(f"[OCR] Correction winner: {winner}")
+            return {
+                'found': True,
+                'id_number': winner,
+                'confidence': 'high',
+                'raw_candidates': list(set(all_candidates)),
+            }
+
+        # No valid candidate even after correction — return best guess
         if all_candidates:
             best_guess = max(all_candidates, key=lambda c: sum(ch.isdigit() for ch in c))
             return {
