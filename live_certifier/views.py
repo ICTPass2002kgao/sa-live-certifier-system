@@ -909,6 +909,17 @@ def predict_document(request):
     if not valid:
         return Response({"error": err}, status=status.HTTP_400_BAD_REQUEST)
 
+    # --- Read the file bytes ONCE — reused for AI prediction and saving ---
+    # validate_upload above reads 512 bytes then seeks back to 0, so the
+    # stream is still at the start here. We read all bytes now so neither
+    # predict_document_type nor ContentFile() need to touch the stream again.
+    document_bytes = document.read()
+    if not document_bytes:
+        return Response(
+            {"error": "Uploaded file is empty."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
     # --- Marriage Certificate: Coming Soon ---
     if document_type == "Marriage Certificate":
         return Response(
@@ -921,8 +932,8 @@ def predict_document(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    # --- Gate 1: AI document type prediction ---
-    predicted_value = predict_document_type(document)
+    # --- Gate 1: AI document type prediction (uses document_bytes, not the stream) ---
+    predicted_value = ml_utils.get_prediction(document_bytes)
 
     if predicted_value == "No image file provided." or predicted_value.startswith("Failed to read"):
         return Response({"error": predicted_value}, status=status.HTTP_400_BAD_REQUEST)
@@ -946,10 +957,10 @@ def predict_document(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    # --- Save the file via default_storage ---
+    # --- Save the file via default_storage (uses document_bytes — stream already exhausted) ---
     document_file_name = default_storage.save(
         'verified_documents/' + f'{uuid.uuid4()}-{document.name}',
-        ContentFile(document.read()),
+        ContentFile(document_bytes),
     )
     saved_file_path = default_storage.path(document_file_name)
     temp_file_url = default_storage.url(document_file_name)
