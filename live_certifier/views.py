@@ -436,7 +436,7 @@ def verify(request):
         return Response(
             {
                 "message": message,
-                "pdf_path": audit_record.document_file.url if verification_result else None,
+                "pdf_path": request.build_absolute_uri(audit_record.document_file.url) if verification_result else None,
             },
             status=response_status,
         )
@@ -1124,3 +1124,60 @@ def generate_audit_pdf(request):
     if pisa_status.err:
         return HttpResponse('We had some errors <pre>' + html + '</pre>')
     return response
+
+
+# ---------------------------------------------------------------------------
+# Mobile API — health check
+# ---------------------------------------------------------------------------
+
+@api_view(['GET'])
+def health_check(request):
+    """
+    GET /api/v1/health/
+    Returns 200 OK with system status. Mobile apps use this to confirm the
+    server is reachable before starting a certification flow.
+    """
+    from . import utils as _utils
+    return Response({
+        "status": "ok",
+        "model_loaded": _utils.GLOBAL_MODEL is not None,
+        "version": "1.0.0",
+    }, status=status.HTTP_200_OK)
+
+
+# ---------------------------------------------------------------------------
+# Mobile API — audit list (staff only)
+# ---------------------------------------------------------------------------
+
+@login_required
+@staff_member_required
+@api_view(['GET'])
+def audit_list(request):
+    """
+    GET /api/v1/audit/?page=1
+    Returns paginated audit records as JSON for a mobile admin dashboard.
+    Requires Authorization: Token <staff-token> header.
+    """
+    all_records = VerifiedDocument.objects.all().order_by('-verification_date')
+    paginator = Paginator(all_records, 20)
+    page_number = request.GET.get('page', 1)
+    page_obj = paginator.get_page(page_number)
+
+    data = []
+    for r in page_obj:
+        data.append({
+            'id': r.id,
+            'document_type': r.document_type,
+            'verification_date': r.verification_date.isoformat(),
+            'is_verified': r.is_verified,
+            'prediction_status': r.prediction_status,
+            'delivery_email': r.delivery_email,
+            'document_url': request.build_absolute_uri(r.document_file.url) if r.document_file else None,
+        })
+
+    return Response({
+        'count': paginator.count,
+        'num_pages': paginator.num_pages,
+        'current_page': page_obj.number,
+        'results': data,
+    }, status=status.HTTP_200_OK)

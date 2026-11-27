@@ -41,10 +41,14 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    'rest_framework',
+    'rest_framework.authtoken',
+    'corsheaders',
     'live_certifier',
 ]
 
 MIDDLEWARE = [
+    "corsheaders.middleware.CorsMiddleware",        # Must be before CommonMiddleware
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -155,6 +159,51 @@ if DJANGO_ENV == 'production':
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     X_FRAME_OPTIONS = 'DENY'
     SECURE_CONTENT_TYPE_NOSNIFF = True
+
+# ---------------------------------------------------------------------------
+# Django REST Framework
+# ---------------------------------------------------------------------------
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.TokenAuthentication',   # Mobile apps
+        'rest_framework.authentication.SessionAuthentication', # Browser / admin
+    ],
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.AllowAny',  # Public by default; views add their own guards
+    ],
+    'DEFAULT_RENDERER_CLASSES': [
+        'rest_framework.renderers.JSONRenderer',
+    ],
+}
+
+# ---------------------------------------------------------------------------
+# CORS — Cross-Origin Resource Sharing (required for mobile apps and SPAs)
+# ---------------------------------------------------------------------------
+# In development allow all origins so local mobile dev works without friction.
+# In production set CORS_ALLOWED_ORIGINS in the environment instead.
+_cors_origins_env = os.environ.get('CORS_ALLOWED_ORIGINS', '')
+
+if DJANGO_ENV == 'production' and _cors_origins_env:
+    CORS_ALLOWED_ORIGINS = [
+        o.strip() for o in _cors_origins_env.split(',') if o.strip()
+    ]
+    CORS_ALLOW_ALL_ORIGINS = False
+else:
+    # Development: allow everything
+    CORS_ALLOW_ALL_ORIGINS = True
+
+# Allow the Authorization header so mobile token auth works cross-origin
+CORS_ALLOW_HEADERS = [
+    'accept',
+    'accept-encoding',
+    'authorization',
+    'content-type',
+    'dnt',
+    'origin',
+    'user-agent',
+    'x-csrftoken',
+    'x-requested-with',
+]
 
 # ---------------------------------------------------------------------------
 # Logging
