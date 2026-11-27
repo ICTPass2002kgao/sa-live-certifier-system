@@ -34,7 +34,7 @@ def validateSAID(id):
         and
         hasValidDate(id)
     ):
-        sum = 0
+        total = 0
 
         for idx, char in enumerate(reversed(id)):
             digit = int(char)
@@ -50,16 +50,16 @@ def validateSAID(id):
                         digit = digit // 10
 
                     digit = subSum
-            sum += digit
+            total += digit
 
-        result = sum % 10 == 0
+        result = total % 10 == 0
 
     return result
 
 def genControlDigitFor(sid):
     result = ""
 
-    sum = 0
+    total = 0
 
     for idx, char in enumerate(reversed(sid)):
         digit = int(char)
@@ -75,9 +75,9 @@ def genControlDigitFor(sid):
                     digit = digit // 10
 
                 digit = subSum
-        sum += digit
+        total += digit
     
-    result = (10 - sum % 10) % 10
+    result = (10 - total % 10) % 10
 
     return result
  

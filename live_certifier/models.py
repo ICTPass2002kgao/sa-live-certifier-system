@@ -18,6 +18,8 @@ class VerifiedDocument(models.Model):
     is_verified = models.BooleanField(default=False)
     prediction_status = models.CharField(max_length=20, default='unknown')
     delivery_email = models.EmailField(null=True, blank=True)
+    # Extracted at Gate 2 and stored server-side so Gate 3a never trusts the client
+    extracted_id_number = models.CharField(max_length=13, null=True, blank=True, db_index=True)
 
     def __str__(self):
         return f"Verified {self.document_type} on {self.verification_date.strftime('%Y-%m-%d')}"

@@ -1,10 +1,8 @@
-import imghdr
 import logging
 import os
 from pathlib import Path
 import re
 import tempfile
-import time
 import uuid
 
 import cv2
@@ -37,16 +35,33 @@ except ImportError:
     RATELIMIT_AVAILABLE = False
 
 try:
-    import filetype as filetype_lib
-    FILETYPE_AVAILABLE = True
-except ImportError:
-    FILETYPE_AVAILABLE = False
-
-try:
     from pdf2image import convert_from_path
     PDF2IMAGE_AVAILABLE = True
 except ImportError:
     PDF2IMAGE_AVAILABLE = False
+
+# ---------------------------------------------------------------------------
+# Magic-byte signatures — replaces deprecated imghdr (removed in Python 3.13+)
+# ---------------------------------------------------------------------------
+_MAGIC_BYTES = {
+    b'\xff\xd8\xff': 'image/jpeg',
+    b'\x89PNG\r\n\x1a\n': 'image/png',
+    b'RIFF': 'image/webp',   # RIFF....WEBP — checked further below
+    b'%PDF': 'application/pdf',
+    b'GIF87a': 'image/gif',
+    b'GIF89a': 'image/gif',
+}
+
+
+def _detect_mime(header: bytes) -> str | None:
+    """Return the MIME type from the first bytes of a file, or None."""
+    # WebP: bytes 0-3 == RIFF, bytes 8-12 == WEBP
+    if header[:4] == b'RIFF' and header[8:12] == b'WEBP':
+        return 'image/webp'
+    for magic, mime in _MAGIC_BYTES.items():
+        if header[:len(magic)] == magic:
+            return mime
+    return None
 
 from xhtml2pdf import pisa
 
@@ -64,48 +79,34 @@ logger = logging.getLogger('live_certifier')
 def validate_upload(file, allowed_types, max_mb):
     """
     Validates an uploaded file's type and size.
-
+    Uses magic-byte detection — does not rely on imghdr (removed in Python 3.13+).
     Returns (True, None) if valid, (False, 'error message') if not.
     """
     if file.size > max_mb * 1024 * 1024:
         return False, f"File exceeds the {max_mb} MB size limit."
 
-    # Content-type header check
+    # Content-type header check (browser-supplied, not fully trusted)
     if file.content_type not in allowed_types:
         return False, (
             f"File type '{file.content_type}' is not allowed. "
             f"Accepted types: {', '.join(allowed_types)}."
         )
 
-    # Magic-byte check
+    # Magic-byte check (trusted)
     header = file.read(512)
     file.seek(0)
 
-    detected = imghdr.what(None, h=header)
-    if detected is None and FILETYPE_AVAILABLE:
-        guess = filetype_lib.guess(header)
-        detected = guess.mime.split('/')[-1] if guess else None
-
-    # Map imghdr short names to MIME sub-types
-    _mime_map = {
-        'jpeg': 'image/jpeg',
-        'png': 'image/png',
-        'webp': 'image/webp',
-        'pdf': 'application/pdf',
-    }
-    # For PDF, imghdr returns None; check header bytes instead
-    if detected is None:
-        if header[:4] == b'%PDF':
-            detected_mime = 'application/pdf'
-        else:
-            return False, "Could not determine file type from file contents."
-    else:
-        detected_mime = _mime_map.get(detected, f'image/{detected}')
+    detected_mime = _detect_mime(header)
+    if detected_mime is None:
+        return False, (
+            "Could not determine file type from file contents. "
+            "Please upload a valid image (JPG, PNG, WebP) or PDF."
+        )
 
     if detected_mime not in allowed_types:
         return False, (
             f"File contents do not match the declared type. "
-            f"Detected: '{detected_mime}'."
+            f"Detected: '{detected_mime}'. Allowed: {', '.join(allowed_types)}."
         )
 
     return True, None
@@ -185,7 +186,7 @@ def merge_images_with_custom_layout(doc_front_path, stamp_path, doc_back_path=No
 
         draw.text((100, 500), current_date, fill="black", font=font)
 
-        temp_image_path = os.path.join(settings.MEDIA_ROOT, "merged_image.jpg")
+        temp_image_path = tempfile.mktemp(suffix='.jpg', dir=settings.MEDIA_ROOT)
         white_bg.save(temp_image_path)
         pdf = FPDF()
         pdf.add_page()
@@ -209,7 +210,7 @@ def modify_stamp_date(original_stamp_path):
     """
     Performs OCR, replaces the date with the current date, and saves the modified stamp.
     """
-    MODIFIED_STAMP_PATH = os.path.join(settings.MEDIA_ROOT, "modified_stamp.jpg")
+    MODIFIED_STAMP_PATH = tempfile.mktemp(suffix='.jpg', dir=settings.MEDIA_ROOT)
 
     try:
         img = cv2.imread(original_stamp_path)
@@ -293,13 +294,13 @@ def _ratelimit_view(view_func, key, rate):
     return view_func
 
 
-@login_required
-@staff_member_required
 @api_view(['POST'])
 def verify(request):
     """
+    PUBLIC endpoint — no login required. Called by any citizen from the live cam page.
+
     Gate 3a: Re-extracts and validates the SA ID from the stored document,
-             then checks it matches the ID the user submitted from sessionStorage.
+             then checks it matches the ID stored in the database at upload time.
     Gate 3b: DeepFace ArcFace biometric comparison.
     Gate 4:  Stamp + certified PDF generation.
     """
@@ -318,7 +319,6 @@ def verify(request):
     uploaded_file_url = request.POST.get('uploaded_file_url')
     uploaded_back_file_url = request.POST.get('uploaded_back_file_url')
     document_type = request.POST.get('document_type')
-    client_extracted_id = request.POST.get('extracted_id', '').strip()
 
     if not uploaded_file_url:
         return Response(
@@ -353,7 +353,9 @@ def verify(request):
         except VerifiedDocument.DoesNotExist:
             logger.warning("Back document record not found. Skipping.")
 
-    # --- Gate 3a: Re-validate the ID from the document and cross-check ---
+    # --- Gate 3a: Re-validate the ID from the document ---
+    # Cross-check against the ID stored in the DB at upload time (not from the client).
+    # This prevents a document-swap attack between Gate 2 and Gate 3.
     id_validation_result = extract_and_validate_id(doc_front_path)
 
     if not id_validation_result['success']:
@@ -367,20 +369,21 @@ def verify(request):
     server_extracted_id = id_validation_result['id_number']
     logger.info(f"[Gate 3a] Server re-extracted ID: {server_extracted_id}")
 
-    if client_extracted_id and client_extracted_id != server_extracted_id:
+    # Compare against the ID stored in the database at prediction time
+    if audit_record.extracted_id_number and audit_record.extracted_id_number != server_extracted_id:
         audit_record.is_verified = False
         audit_record.save()
         return Response(
             {
                 "message": (
-                    f"❌ ID Mismatch: The ID number on the document ({server_extracted_id}) "
-                    f"does not match the one recorded at upload ({client_extracted_id}). "
+                    f"❌ ID Mismatch: The ID on the document now ({server_extracted_id}) "
+                    f"does not match the ID recorded when the document was uploaded "
+                    f"({audit_record.extracted_id_number}). "
                     "This document may have been swapped. Certification denied."
                 )
             },
             status=status.HTTP_400_BAD_REQUEST,
         )
-
     temp_live_face_path = None
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix='.jpg') as temp_live_face:
@@ -644,15 +647,22 @@ def extract_id_number_from_image(image_path: str):
         pre_pil = Image.fromarray(preprocessed)
         orig_pil = Image.open(image_path)
 
-        # Pick the version that gives more digit characters
-        def digit_count(img):
-            t = pytesseract.image_to_string(img, config='--psm 6 --oem 3')
-            return sum(c.isdigit() for c in t)
+        # Pick the version that gives more digit characters using a single fast config
+        def _quick_digit_count(img):
+            try:
+                t = pytesseract.image_to_string(
+                    img, config='--psm 6 --oem 3 -c tessedit_char_whitelist=0123456789'
+                )
+                return sum(c.isdigit() for c in t)
+            except Exception:
+                return 0
 
-        use_preprocessed = digit_count(pre_pil) >= digit_count(orig_pil)
-        best_pil = pre_pil if use_preprocessed else orig_pil
+        pre_count = _quick_digit_count(pre_pil)
+        orig_count = _quick_digit_count(orig_pil)
+        best_pil = pre_pil if pre_count >= orig_count else orig_pil
+        logger.info(f"[OCR] preprocessed digit count={pre_count}, original digit count={orig_count}, using {'preprocessed' if pre_count >= orig_count else 'original'}")
 
-        # Stage 2: multi-config Tesseract
+        # Stage 2: multi-config Tesseract (4 configs, no duplicates)
         configs = [
             '--psm 6 --oem 3 -c tessedit_char_whitelist=0123456789',
             '--psm 11 --oem 3 -c tessedit_char_whitelist=0123456789',
@@ -822,7 +832,7 @@ def predict_document_type(document_file_object):
     return ml_utils.get_prediction(document_data)
 
 
-MODIFIED_STAMP_PATH = os.path.join(settings.MEDIA_ROOT, 'modified_stamp.png')
+MODIFIED_STAMP_PATH = None  # Deprecated module-level path — now generated per-request via tempfile
 
 
 # ---------------------------------------------------------------------------
@@ -943,13 +953,14 @@ def predict_document(request):
 
     email = request.POST.get('email')
 
-    # --- Save the audit record ---
+    # --- Save the audit record (extracted ID stored server-side for Gate 3a) ---
     VerifiedDocument.objects.create(
         document_type=document_type,
         prediction_status='correct',
         document_file=document_file_name,
         is_verified=False,
         delivery_email=email,
+        extracted_id_number=extracted_id,
     )
 
     return Response(

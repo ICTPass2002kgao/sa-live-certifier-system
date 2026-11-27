@@ -76,14 +76,27 @@ WSGI_APPLICATION = "livecertifier.wsgi.application"
 # ---------------------------------------------------------------------------
 # Database
 # ---------------------------------------------------------------------------
-_database_url = os.environ.get('DATABASE_URL', f'sqlite:///{BASE_DIR / "db.sqlite3"}')
+# Supports DATABASE_URL env var for PostgreSQL/MySQL in production.
+# Falls back to SQLite for local development.
+# Install: pip install dj-database-url psycopg2-binary
+_database_url = os.environ.get('DATABASE_URL', '')
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+if _database_url:
+    try:
+        import dj_database_url
+        DATABASES = {'default': dj_database_url.parse(_database_url, conn_max_age=600)}
+    except ImportError:
+        raise ImportError(
+            "DATABASE_URL is set but dj-database-url is not installed. "
+            "Run: pip install dj-database-url psycopg2-binary"
+        )
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
     }
-}
 
 # ---------------------------------------------------------------------------
 # Password validation
