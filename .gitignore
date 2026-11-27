@@ -1,2 +1,8 @@
 *.pyc
 *env
+/media
+/temp_stamps
+/
+.env
+logs/
+staticfiles/

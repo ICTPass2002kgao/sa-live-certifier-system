@@ -182,10 +182,12 @@ async function handleCertificationSubmit(event) {
                 const email = formData.get('email');
                 const docType = formData.get('document_type');
                 const tempFileUrl = data.temp_file_url;
+                const extractedId = data.extracted_id || '';
 
                 sessionStorage.setItem('delivery_email', email);
                 sessionStorage.setItem('uploaded_file_url', tempFileUrl);
                 sessionStorage.setItem('document_type', docType);
+                sessionStorage.setItem('extracted_id', extractedId);
 
                 const nextPageUrl = `/live_cam-verification`;
 
@@ -216,7 +218,22 @@ async function handleCertificationSubmit(event) {
     
     if (certificationForm) {
         updateUploadCards(); 
-        primarySelect.addEventListener('change', updateUploadCards);
+
+        primarySelect.addEventListener('change', function () {
+            if (this.value === 'Marriage Certificate') {
+                showToast(
+                    '🚧 Marriage Certificate is coming soon and is not yet available. Please select another document type.',
+                    'warning',
+                    5000
+                );
+                // Reset to ID Book
+                this.value = 'ID Book';
+                updateUploadCards();
+                return;
+            }
+            updateUploadCards();
+        });
+
         supportingSelect.addEventListener('change', updateUploadCards); 
         certificationForm.addEventListener('submit', handleCertificationSubmit);
     }

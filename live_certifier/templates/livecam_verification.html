@@ -407,6 +407,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const uploadedFileUrl = sessionStorage.getItem('uploaded_file_url');
             const documentType = sessionStorage.getItem('document_type');
             const deliveryEmail = sessionStorage.getItem('delivery_email');
+            const extractedId = sessionStorage.getItem('extracted_id') || '';
             const filename = extractFilename(uploadedFileUrl);
 
             if (!filename) {
@@ -417,6 +418,7 @@ document.addEventListener('DOMContentLoaded', () => {
             formData.append('live_face', liveFaceFile);
             formData.append('document_type', documentType);
             formData.append('uploaded_file_url', filename);
+            formData.append('extracted_id', extractedId);
             
             if (deliveryEmail) {
                 formData.append('delivery_email', deliveryEmail);

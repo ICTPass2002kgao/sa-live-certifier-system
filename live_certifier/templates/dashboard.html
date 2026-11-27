@@ -450,7 +450,7 @@
                                 </tr>
                             </thead>
                             <tbody id="audit-table-body">
-                                {% for report in audit_reports %}
+                                {% for report in page_obj %}
                                 <tr>
                                     <td>{{ report.id }}</td>
                                     <td>{{ report.document_type }}</td>
@@ -476,6 +476,16 @@
                                 {% endfor %}
                             </tbody>
                         </table>
+                    </div>
+                    <!-- Pagination controls -->
+                    <div style="margin-top: 15px; display: flex; gap: 10px; align-items: center;">
+                        {% if page_obj.has_previous %}
+                            <a href="?page={{ page_obj.previous_page_number }}" class="btn" style="width: auto;">&laquo; Previous</a>
+                        {% endif %}
+                        <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+                        {% if page_obj.has_next %}
+                            <a href="?page={{ page_obj.next_page_number }}" class="btn" style="width: auto;">Next &raquo;</a>
+                        {% endif %}
                     </div>
                 </div>
             </div>
