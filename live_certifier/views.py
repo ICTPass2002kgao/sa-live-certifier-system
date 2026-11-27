@@ -213,7 +213,14 @@ def modify_stamp_date(original_stamp_path):
     MODIFIED_STAMP_PATH = tempfile.mktemp(suffix='.jpg', dir=settings.MEDIA_ROOT)
 
     try:
-        img = cv2.imread(original_stamp_path)
+        import numpy as np
+        try:
+            pil_stamp = Image.open(original_stamp_path).convert("RGB")
+            img = cv2.cvtColor(np.array(pil_stamp), cv2.COLOR_RGB2BGR)
+        except Exception as pil_err:
+            logger.error(f"Pillow could not open stamp at {original_stamp_path}: {pil_err}")
+            return None
+
         if img is None:
             logger.warning(f"Could not read image from {original_stamp_path}")
             return None
@@ -637,7 +644,17 @@ def extract_id_number_from_image(image_path: str):
             }
 
     try:
-        img_cv = cv2.imread(image_path)
+        # Use Pillow to open the image — handles .jpeg, .jpg, .png, .webp and
+        # any other extension correctly. cv2.imread() fails silently on .jpeg
+        # (four-letter extension) on macOS and some Linux builds.
+        import numpy as np
+        try:
+            pil_open = Image.open(image_path).convert("RGB")
+            img_cv = cv2.cvtColor(np.array(pil_open), cv2.COLOR_RGB2BGR)
+        except Exception as pil_err:
+            logger.error(f"Pillow could not open image at {image_path}: {pil_err}")
+            return empty
+
         if img_cv is None:
             logger.error(f"cv2 could not read image at {image_path}")
             return empty
@@ -645,7 +662,7 @@ def extract_id_number_from_image(image_path: str):
         # Stage 1: build preprocessed image
         preprocessed = _preprocess_for_ocr(img_cv)
         pre_pil = Image.fromarray(preprocessed)
-        orig_pil = Image.open(image_path)
+        orig_pil = pil_open  # reuse the already-opened Pillow image
 
         # Pick the version that gives more digit characters using a single fast config
         def _quick_digit_count(img):
