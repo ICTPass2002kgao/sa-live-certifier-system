@@ -23,6 +23,19 @@ from django.conf import settings
 from fpdf import FPDF
 from PIL import Image, ImageDraw, ImageFont
 import pytesseract
+
+# Point pytesseract at the Homebrew-installed binary explicitly.
+# This prevents PATH issues when Django is launched from an IDE or
+# a process that doesn't inherit the shell PATH.
+_tesseract_candidates = [
+    '/opt/homebrew/bin/tesseract',   # Apple Silicon Mac (default Homebrew prefix)
+    '/usr/local/bin/tesseract',      # Intel Mac Homebrew prefix
+    '/usr/bin/tesseract',            # Linux system install
+]
+for _t in _tesseract_candidates:
+    if os.path.isfile(_t):
+        pytesseract.pytesseract.tesseract_cmd = _t
+        break
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework import status
