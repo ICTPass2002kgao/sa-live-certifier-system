@@ -1167,7 +1167,7 @@ def extract_id_number_from_image(image_path: str):
         if corrected_candidates:
             from collections import Counter
             winner = Counter(corrected_candidates).most_common(1)[0][0]
-            logger.info(f"[OCR] Correction winner: {winner}")
+            logger.info(f"[OCR] Correction winner: {_mask_id(str(winner))}")
             return {
                 'found': True,
                 'id_number': winner,
@@ -1702,13 +1702,13 @@ def predict_document(request):
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            logger.info(f"[Gate 2] ✅ Certificate ID matches ID Card: {cert_id}")
+            logger.info(f"[Gate 2] ✅ Certificate ID matches ID Card: {_mask_id(str(cert_id))}")
         else:
             # OCR couldn't read the ID from the certificate — accept the ID Card's ID number
             # and log that the cross-check was skipped (certificate may have poor print quality)
             logger.warning(
                 f"[Gate 2] Certificate OCR failed — skipping cert vs ID cross-check. "
-                f"Using ID Card number: {id_from_id_card}"
+                f"Using ID Card number: {_mask_id(str(id_from_id_card))}"
             )
 
         # --- Step D: The ID number from the ID Card IS the validated SA ID ---

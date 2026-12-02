@@ -9,7 +9,6 @@ In production (DJANGO_ENV=production) a missing key is a hard error.
 In development a new key is generated on-the-fly and a warning is printed.
 """
 
-import base64
 import os
 import warnings
 
@@ -69,12 +68,15 @@ def decrypt_bytes(data: bytes) -> bytes:
 # ---------------------------------------------------------------------------
 
 def encrypt_str(value: str) -> str:
-    """Encrypt a string and return a URL-safe base64 string safe for CharField storage."""
-    ciphertext = field_fernet.encrypt(value.encode('utf-8'))
-    return base64.urlsafe_b64encode(ciphertext).decode('ascii')
+    """Encrypt a string and return an ASCII-safe token for CharField storage.
+
+    Fernet.encrypt() already returns a URL-safe base64 token, so no additional
+    encoding is needed.  A 254-char input produces ~420 chars, which fits within
+    max_length=512.
+    """
+    return field_fernet.encrypt(value.encode('utf-8')).decode('ascii')
 
 
 def decrypt_str(value: str) -> str:
-    """Decrypt a base64-encoded ciphertext string back to plaintext."""
-    ciphertext = base64.urlsafe_b64decode(value.encode('ascii'))
-    return field_fernet.decrypt(ciphertext).decode('utf-8')
+    """Decrypt a Fernet token string back to plaintext."""
+    return field_fernet.decrypt(value.encode('ascii')).decode('utf-8')
