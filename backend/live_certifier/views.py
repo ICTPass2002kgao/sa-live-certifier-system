@@ -1,4 +1,5 @@
 import logging
+import mimetypes
 import os
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ from django.core.files.storage import default_storage
 from django.core.paginator import Paginator
 from django.db.models import Count
 from django.db.models.functions import TruncDate
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse, HttpResponseForbidden, JsonResponse, FileResponse
 from django.shortcuts import render
 from django.template.loader import get_template
 from datetime import date, datetime, timedelta
@@ -2036,3 +2037,84 @@ def stamp_addresses(request):
             continue
 
     return Response({'addresses': data}, status=status.HTTP_200_OK)
+
+
+# ---------------------------------------------------------------------------
+# Authenticated media serving — replaces unauthenticated static(settings.MEDIA_URL)
+# ---------------------------------------------------------------------------
+
+@login_required
+def serve_protected_media(request, path):
+    """
+    Serves media files with authentication and authorization checks.
+    
+    - verified_documents/: requires login + (is_staff OR owns the document)
+    - stamps/: requires login + is_staff
+    
+    Files are served through the EncryptedFileSystemStorage backend so decryption
+    happens transparently. Never returns 404 to avoid leaking file existence —
+    all authorization failures return 403.
+    """
+    # Determine content type
+    content_type, _ = mimetypes.guess_type(path)
+    if content_type is None:
+        content_type = 'application/octet-stream'
+    
+    # Set Content-Disposition for PDFs and images
+    disposition = 'inline' if content_type in [
+        'application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'
+    ] else 'attachment'
+    
+    try:
+        if path.startswith('verified_documents/'):
+            # User must be authenticated (already enforced by @login_required)
+            # Staff can access all files; regular users can only access their own
+            if not request.user.is_staff:
+                # Check if this file belongs to the user
+                try:
+                    doc = VerifiedDocument.objects.get(document_file=path)
+                    if doc.user != request.user:
+                        logger.warning(
+                            f"User {request.user.username} attempted to access "
+                            f"document {path} owned by {doc.user}"
+                        )
+                        return HttpResponseForbidden("You do not have permission to access this file.")
+                except VerifiedDocument.DoesNotExist:
+                    logger.warning(
+                        f"User {request.user.username} attempted to access "
+                        f"non-existent document {path}"
+                    )
+                    return HttpResponseForbidden("You do not have permission to access this file.")
+            
+            # Open via VerifiedDocument storage (EncryptedFileSystemStorage)
+            storage = VerifiedDocument._meta.get_field('document_file').storage
+            file_obj = storage.open(path, 'rb')
+            response = FileResponse(file_obj, content_type=content_type)
+            response['Content-Disposition'] = f'{disposition}; filename="{os.path.basename(path)}"'
+            return response
+            
+        elif path.startswith('stamps/'):
+            # Only staff can access stamps
+            if not request.user.is_staff:
+                logger.warning(
+                    f"Non-staff user {request.user.username} attempted to access stamp {path}"
+                )
+                return HttpResponseForbidden("You do not have permission to access this file.")
+            
+            # Open via StampDocument storage (EncryptedFileSystemStorage)
+            storage = StampDocument._meta.get_field('stamp').storage
+            file_obj = storage.open(path, 'rb')
+            response = FileResponse(file_obj, content_type=content_type)
+            response['Content-Disposition'] = f'{disposition}; filename="{os.path.basename(path)}"'
+            return response
+            
+        else:
+            # Unrecognized path prefix — deny
+            logger.warning(
+                f"User {request.user.username} attempted to access unrecognized media path {path}"
+            )
+            return HttpResponseForbidden("You do not have permission to access this file.")
+            
+    except (FileNotFoundError, IOError) as e:
+        logger.error(f"File access error for {path}: {e}")
+        return HttpResponseForbidden("You do not have permission to access this file.")
