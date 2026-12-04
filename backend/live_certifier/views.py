@@ -21,6 +21,7 @@ from datetime import date, datetime, timedelta
 
 from deepface import DeepFace
 from django.conf import settings
+from django.core.exceptions import SuspiciousOperation
 from fpdf import FPDF
 from PIL import Image, ImageDraw, ImageFont
 import pytesseract
@@ -2115,6 +2116,6 @@ def serve_protected_media(request, path):
             )
             return HttpResponseForbidden("You do not have permission to access this file.")
             
-    except (FileNotFoundError, IOError) as e:
+    except (FileNotFoundError, IOError, SuspiciousOperation) as e:
         logger.error(f"File access error for {path}: {e}")
         return HttpResponseForbidden("You do not have permission to access this file.")
