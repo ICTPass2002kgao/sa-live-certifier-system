@@ -1,0 +1,9 @@
+[phases.setup]
+nixPkgs = [
+  "python312",
+  "gcc",
+  "tesseract",
+  "poppler_utils",
+  "libGL",
+  "glib",
+]
