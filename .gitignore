@@ -61,3 +61,4 @@ frontend/android/app/release
 # Widget Preview related
 frontend/.widget_preview/
 backend/live_certifier/model.pth
+backend/live_certifier/model.onnx
