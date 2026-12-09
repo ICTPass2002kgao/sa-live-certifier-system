@@ -12,6 +12,20 @@ import logging.handlers
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # ---------------------------------------------------------------------------
+# Load .env file for local development
+# ---------------------------------------------------------------------------
+_env_file = BASE_DIR / '.env'
+if _env_file.exists():
+    with open(_env_file) as _f:
+        for _line in _f:
+            _line = _line.strip()
+            if _line and not _line.startswith('#') and '=' in _line:
+                _key, _, _val = _line.partition('=')
+                # Strip inline comments (e.g. KEY=value  # comment)
+                _val = _val.split('#')[0].strip()
+                os.environ.setdefault(_key.strip(), _val)
+
+# ---------------------------------------------------------------------------
 # Environment variables
 # ---------------------------------------------------------------------------
 DJANGO_ENV = os.environ.get('DJANGO_ENV', 'development')

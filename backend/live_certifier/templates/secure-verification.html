@@ -1,0 +1,332 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}LiveCertifier SA | Verify{% endblock %}
+
+{% block head_extra %}
+    <style>
+        .certify-main-content {
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            gap: 2rem;
+            flex-wrap: wrap;
+            background-color: var(--white);
+            border-radius: 15px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
+            padding: 0;
+            overflow: hidden;
+        }
+        .certify-form {
+            display: flex;
+            width: 100%;
+            flex-direction: row;
+            flex-wrap: wrap;
+            gap: 2rem;
+            align-items: flex-start;
+        }
+        .input-panel, .upload-panel {
+            flex: 1;
+            min-width: 300px;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
+        }
+        .input-panel { background-color: var(--white); }
+        .upload-panel {
+            background-color: var(--green);
+            padding-top: 50px;
+            padding-right: 50px;
+            color: var(--white);
+        }
+        .upload-panel .section-title-small { color: var(--white); border-left-color: var(--sky-blue); }
+        @media (max-width: 900px) { .certify-form { flex-direction: column; } }
+        .section-title-small {
+            font-size: 1.8rem; font-weight: 700; margin-bottom: 10px;
+            border-left: 5px solid var(--sky-blue); padding-left: 15px;
+        }
+        .subtitle { font-size: 1rem; color: #666; margin-bottom: 30px; text-align: left; }
+        .upload-hint { color: rgba(255,255,255,0.8); margin-bottom: 30px; }
+        .upload-card {
+            background-color: rgba(157,0,0,0.673);
+            border: 2px dashed rgba(0,191,255,0.5);
+            border-radius: 10px; padding: 20px;
+            text-align: center; cursor: pointer;
+            transition: background-color 0.3s ease, border-color 0.3s ease;
+        }
+        .upload-card:hover { background-color: rgba(255,255,255,0.2); border-color: var(--sky-blue); }
+        .upload-card i { font-size: 2.5rem; color: var(--sky-blue); margin-bottom: 10px; }
+        .upload-card p { font-weight: 600; color: var(--white); }
+        .upload-card input[type="file"] { display: none; }
+        .upload-card.file-selected { background-color: rgba(50,205,50,0.1); border: 1px solid lime !important; }
+
+        /* ── Progress overlay ──────────────────────────────────── */
+        #progress-overlay {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(10, 15, 40, 0.92);
+            z-index: 99999 !important;
+            align-items: center;
+            justify-content: center;
+        }
+        #progress-overlay.active {
+            display: flex !important;
+        }
+        .progress-modal {
+            background: #0e1b43;
+            border: 1px solid rgba(0,191,255,0.2);
+            border-radius: 20px;
+            padding: 40px 44px;
+            max-width: 480px;
+            width: 90%;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.5), 0 0 40px rgba(0,191,255,0.08);
+        }
+        .progress-modal h3 {
+            color: white; font-size: 1.3rem; font-weight: 700;
+            text-align: center; margin-bottom: 8px;
+        }
+        .progress-modal .modal-subtitle {
+            color: rgba(255,255,255,0.5); font-size: 0.85rem;
+            text-align: center; margin-bottom: 32px;
+        }
+
+        /* Steps */
+        .p-step {
+            display: flex; align-items: center; gap: 14px;
+            padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.05);
+            transition: all 0.35s ease;
+        }
+        .p-step:last-child { border-bottom: none; }
+        .p-step-icon {
+            width: 38px; height: 38px; border-radius: 50%; flex-shrink: 0;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1rem;
+            background: rgba(255,255,255,0.05);
+            border: 2px solid rgba(255,255,255,0.1);
+            color: rgba(255,255,255,0.3);
+            transition: all 0.35s ease;
+        }
+        .p-step.waiting  .p-step-icon { background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.1); color: rgba(255,255,255,0.3); }
+        .p-step.active   .p-step-icon { background: rgba(0,191,255,0.15); border-color: var(--sky-blue); color: var(--sky-blue); animation: p-pulse 1.4s infinite; }
+        .p-step.done     .p-step-icon { background: rgba(32,167,86,0.2); border-color: #20a756; color: #20a756; animation: none; }
+        .p-step.error    .p-step-icon { background: rgba(220,53,69,0.15); border-color: #dc3545; color: #dc3545; animation: none; }
+        @keyframes p-pulse {
+            0%,100% { box-shadow: 0 0 0 0 rgba(0,191,255,0.4); }
+            50%      { box-shadow: 0 0 0 8px rgba(0,191,255,0); }
+        }
+        .p-step-text { flex: 1; }
+        .p-step-label {
+            font-size: 0.9rem; font-weight: 600; color: rgba(255,255,255,0.5);
+            transition: color 0.35s;
+        }
+        .p-step.active .p-step-label { color: white; }
+        .p-step.done   .p-step-label { color: rgba(255,255,255,0.8); }
+        .p-step.error  .p-step-label { color: #dc3545; }
+        .p-step-desc {
+            font-size: 0.78rem; color: rgba(255,255,255,0.3);
+            margin-top: 2px; transition: color 0.35s;
+        }
+        .p-step.active .p-step-desc { color: rgba(0,191,255,0.7); }
+        .p-step.done   .p-step-desc { color: rgba(255,255,255,0.4); }
+
+        /* Progress bar */
+        .p-bar-track {
+            height: 4px; background: rgba(255,255,255,0.08);
+            border-radius: 2px; margin-top: 28px; overflow: hidden;
+        }
+        .p-bar-fill {
+            height: 100%; background: linear-gradient(90deg, var(--sky-blue), #20a756);
+            border-radius: 2px; width: 0%; transition: width 0.6s ease;
+        }
+        .p-bar-label {
+            text-align: center; font-size: 0.78rem;
+            color: rgba(255,255,255,0.4); margin-top: 8px;
+        }
+
+        /* Spin helper */
+        .p-spin { animation: p-spin 0.9s linear infinite; display:inline-block; }
+        @keyframes p-spin { to { transform: rotate(360deg); } }
+    </style>
+{% endblock %}
+
+{% block content %}
+<section class="certification-form-section">
+    <div class="container certify-main-content">
+        <form id="certification-form" class="certify-form" method="POST" enctype="multipart/form-data" action="{% url 'predict_document' %}">
+            {% csrf_token %}
+
+            <div class="input-panel">
+                <h2 class="section-title-small">1. Document Details</h2>
+                <p class="subtitle">Select the document and provide your delivery email.</p>
+
+                <div class="form-group">
+                    <label for="document-type"><i class="fas fa-file-alt"></i> Primary Document Type</label>
+                    <select id="document-type" name="document_type" class="form-select" required>
+                        <option value="ID Book" selected>ID Book (Default)</option>
+                        <option value="ID Card">ID Card</option>
+                        <option value="Drivers License">Drivers License</option>
+                        <option value="Sa_Passport">Passport</option>
+                        <option value="Matric Certificate">Matric Certificate</option>
+                        <option value="Marriage Certificate" disabled>Marriage Certificate (Coming Soon)</option>
+                    </select>
+                </div>
+
+                <div class="form-group" id="id-type-selection" style="display:none;">
+                    <label for="supporting-id-type"><i class="fas fa-address-card"></i> Supporting ID Type</label>
+                    <select id="supporting-id-type" name="supporting_id_type" class="form-select">
+                        <option value="ID Card">ID Card</option>
+                        <option value="ID Book" selected>ID Book</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="email"><i class="fas fa-envelope"></i> Certified Copy Delivery Email</label>
+                    <input type="email" id="email" name="email" class="form-control" placeholder="example@email.com" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="stamp-address">
+                        <i class="fas fa-map-marker-alt"></i> Certifying Office Address
+                    </label>
+                    <select id="stamp-address" name="stamp_id" class="form-select" required>
+                        <option value="" disabled selected>Loading available offices…</option>
+                    </select>
+                    <small style="color:#888; font-size:0.78rem; margin-top:4px; display:block;">
+                        Select the office that is certifying this document.
+                    </small>
+                </div>
+
+                <div id="form-messages" class="alert" style="display:none; margin-bottom: 15px;"></div>
+
+                <button type="submit" class="btn success-btn submit-btn" data-default-html='Submit &amp; Certify <i class="fas fa-upload"></i>'>
+                    Submit &amp; Certify <i class="fas fa-upload"></i>
+                </button>
+
+                <div id="toast-container"></div>
+                <div class="security-note">
+                    <i class="fas fa-shield-alt sky-blue-accent"></i> All uploads are secured and encrypted.
+                </div>
+            </div>
+
+            <div class="upload-panel">
+                <h2 class="section-title-small">2. Upload Documents</h2>
+                <p class="upload-hint">Upload the file(s) required for the selected document type.</p>
+                <div id="upload-cards-container">
+                    <div id="primary-upload-card" class="upload-card">
+                        <label for="primary-document-file">
+                            <i class="fas fa-book-open"></i>
+                            <p>Upload Photo Page (Click to select)</p>
+                        </label>
+                        <input type="file" id="primary-document-file" name="document_image" accept="image/*,.pdf" required>
+                    </div>
+                </div>
+            </div>
+        </form>
+    </div>
+</section>
+
+<!-- ── Progress overlay ─────────────────────────────────────────── -->
+<div id="progress-overlay">
+    <div class="progress-modal">
+        <h3>Verifying Your Document</h3>
+        <p class="modal-subtitle">Please wait while we process your submission…</p>
+
+        <div class="p-step waiting" id="ps-upload">
+            <div class="p-step-icon"><i class="fas fa-cloud-upload-alt"></i></div>
+            <div class="p-step-text">
+                <div class="p-step-label">Uploading Document</div>
+                <div class="p-step-desc">Sending your file securely to the server</div>
+            </div>
+        </div>
+
+        <div class="p-step waiting" id="ps-ai">
+            <div class="p-step-icon"><i class="fas fa-brain"></i></div>
+            <div class="p-step-text">
+                <div class="p-step-label">AI Classification</div>
+                <div class="p-step-desc">Identifying document type with the AI model</div>
+            </div>
+        </div>
+
+        <div class="p-step waiting" id="ps-ocr">
+            <div class="p-step-icon"><i class="fas fa-search"></i></div>
+            <div class="p-step-text">
+                <div class="p-step-label">OCR Extraction</div>
+                <div class="p-step-desc">Reading the ID number from the document image</div>
+            </div>
+        </div>
+
+        <div class="p-step waiting" id="ps-id">
+            <div class="p-step-icon"><i class="fas fa-id-card"></i></div>
+            <div class="p-step-text">
+                <div class="p-step-label">ID Validation</div>
+                <div class="p-step-desc">Verifying the SA ID number is authentic</div>
+            </div>
+        </div>
+
+        <div class="p-step waiting" id="ps-ready">
+            <div class="p-step-icon"><i class="fas fa-check-circle"></i></div>
+            <div class="p-step-text">
+                <div class="p-step-label">All Clear</div>
+                <div class="p-step-desc">Redirecting to live face verification</div>
+            </div>
+        </div>
+
+        <div class="p-bar-track">
+            <div class="p-bar-fill" id="p-bar"></div>
+        </div>
+        <div class="p-bar-label" id="p-bar-label">Starting…</div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+/* ── Populate stamp address dropdown from API ─────────────────────── */
+(async function loadStampAddresses() {
+    const select = document.getElementById('stamp-address');
+    if (!select) return;
+    try {
+        const resp = await fetch('/stamp-addresses/');
+        if (!resp.ok) throw new Error('Failed to load addresses');
+        const data = await resp.json();
+        const addresses = data.addresses || [];
+
+        select.innerHTML = '';  // clear loading option
+
+        if (addresses.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.disabled = true;
+            opt.selected = true;
+            opt.textContent = 'No offices available — please contact admin';
+            select.appendChild(opt);
+            return;
+        }
+
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.disabled = true;
+        placeholder.selected = true;
+        placeholder.textContent = 'Select certifying office…';
+        select.appendChild(placeholder);
+
+        addresses.forEach(addr => {
+            const opt = document.createElement('option');
+            opt.value = addr.id;
+            // Label: Municipality, Province, Postal Code, Country
+            const parts = [addr.municipality, addr.province, addr.postal_code, addr.country]
+                .filter(p => p && p.trim());
+            opt.textContent = parts.join(', ');
+            select.appendChild(opt);
+        });
+
+    } catch (err) {
+        console.error('Could not load stamp addresses:', err);
+        select.innerHTML = '<option value="" disabled selected>Could not load offices</option>';
+    }
+})();
+</script>
+{% endblock %}

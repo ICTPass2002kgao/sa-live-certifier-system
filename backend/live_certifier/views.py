@@ -1,6 +1,7 @@
 import logging
 import mimetypes
 import os
+import base64
 from pathlib import Path
 import re
 import tempfile
@@ -1934,9 +1935,17 @@ def generate_audit_pdf(request):
     """Generates a PDF report of all certified documents."""
     audit_reports = VerifiedDocument.objects.all().order_by('-verification_date')
 
+    # xhtml2pdf cannot load images via file:// URIs — embed the logo as a
+    # base64 data URI so it renders correctly regardless of environment.
+    logo_path = os.path.join(settings.BASE_DIR, 'live_certifier', 'static', 'images', 'logo.PNG')
+    with open(logo_path, 'rb') as f:
+        logo_b64 = base64.b64encode(f.read()).decode('ascii')
+    logo_data_uri = f"data:image/png;base64,{logo_b64}"
+
     context = {
         'audit_reports': audit_reports,
         'generated_at': datetime.now(),
+        'logo_data_uri': logo_data_uri,
     }
 
     template = get_template('audit_report_pdf.html')
@@ -2052,7 +2061,7 @@ def serve_protected_media(request, path):
     - verified_documents/: requires login + (is_staff OR owns the document)
     - stamps/: requires login + is_staff
     
-    Files are served through the EncryptedFileSystemStorage backend so decryption
+    Files are served through the EncryptedFirebaseStorage backend so decryption
     happens transparently. Never returns 404 to avoid leaking file existence —
     all authorization failures return 403.
     """
@@ -2068,16 +2077,14 @@ def serve_protected_media(request, path):
     
     try:
         if path.startswith('verified_documents/'):
-            # User must be authenticated (already enforced by @login_required)
-            # Staff can access all files; regular users can only access their own
+            # Staff can access all verified documents; regular users only their own.
             if not request.user.is_staff:
-                # Check if this file belongs to the user
                 try:
                     doc = VerifiedDocument.objects.get(document_file=path)
                     if doc.user != request.user:
                         logger.warning(
                             f"User {request.user.username} attempted to access "
-                            f"document {path} owned by {doc.user}"
+                            f"document {path} owned by user {doc.user_id}"
                         )
                         return HttpResponseForbidden("You do not have permission to access this file.")
                 except VerifiedDocument.DoesNotExist:
@@ -2086,36 +2093,44 @@ def serve_protected_media(request, path):
                         f"non-existent document {path}"
                     )
                     return HttpResponseForbidden("You do not have permission to access this file.")
-            
-            # Open via VerifiedDocument storage (EncryptedFileSystemStorage)
+
+            # Decrypt via EncryptedFirebaseStorage and read all bytes into memory,
+            # then return as HttpResponse. FileResponse requires a real file descriptor
+            # (fileno()) for efficient streaming; ContentFile is in-memory only and
+            # causes FileResponse to send an empty body. HttpResponse with bytes works
+            # correctly for both images and PDFs.
             storage = VerifiedDocument._meta.get_field('document_file').storage
-            file_obj = storage.open(path, 'rb')
-            response = FileResponse(file_obj, content_type=content_type)
+            decrypted_file = storage.open(path, 'rb')
+            file_bytes = decrypted_file.read()
+            response = HttpResponse(file_bytes, content_type=content_type)
             response['Content-Disposition'] = f'{disposition}; filename="{os.path.basename(path)}"'
+            response['Content-Length'] = len(file_bytes)
             return response
-            
-        elif path.startswith('stamps/'):
-            # Only staff can access stamps
+
+        elif path.startswith('verified_documents') or path.startswith('stamps') or path.startswith('stamps/'):
+            # Only staff can access stamps.
+            # Note: upload_to='stamps' (no trailing slash) means stored names are
+            # 'stamps/<filename>' — both 'stamps/' and 'stamps' prefixes are matched.
             if not request.user.is_staff:
                 logger.warning(
                     f"Non-staff user {request.user.username} attempted to access stamp {path}"
                 )
                 return HttpResponseForbidden("You do not have permission to access this file.")
-            
-            # Open via StampDocument storage (EncryptedFileSystemStorage)
+
             storage = StampDocument._meta.get_field('stamp').storage
-            file_obj = storage.open(path, 'rb')
-            response = FileResponse(file_obj, content_type=content_type)
+            decrypted_file = storage.open(path, 'rb')
+            file_bytes = decrypted_file.read()
+            response = HttpResponse(file_bytes, content_type=content_type)
             response['Content-Disposition'] = f'{disposition}; filename="{os.path.basename(path)}"'
+            response['Content-Length'] = len(file_bytes)
             return response
-            
+
         else:
-            # Unrecognized path prefix — deny
             logger.warning(
-                f"User {request.user.username} attempted to access unrecognized media path {path}"
+                f"User {request.user.username} attempted to access unrecognized media path: {path}"
             )
             return HttpResponseForbidden("You do not have permission to access this file.")
-            
+
     except (FileNotFoundError, IOError, SuspiciousOperation) as e:
         logger.error(f"File access error for {path}: {e}")
         return HttpResponseForbidden("You do not have permission to access this file.")

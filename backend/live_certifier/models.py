@@ -2,7 +2,7 @@ from django.db import models
 from django.contrib.auth.models import User
 
 from live_certifier.encryption import decrypt_str, encrypt_str
-from live_certifier.storage import EncryptedFileSystemStorage
+from live_certifier.storage import EncryptedFirebaseStorage
 
 
 class EncryptedCharField(models.CharField):
@@ -38,7 +38,7 @@ class StampDocument(models.Model):
         verbose_name='Stamp_image',
         blank=True,
         null=True,
-        storage=EncryptedFileSystemStorage(),
+        storage=EncryptedFirebaseStorage(),
     )
 
     # Address fields — uniquely identify each stamp's issuing office
@@ -71,7 +71,7 @@ class VerifiedDocument(models.Model):
     document_file        = models.FileField(
         upload_to='verified_documents/',
         db_index=True,
-        storage=EncryptedFileSystemStorage(),
+        storage=EncryptedFirebaseStorage(),
     )
     document_type        = models.CharField(max_length=50)
     user                 = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
@@ -83,7 +83,7 @@ class VerifiedDocument(models.Model):
     face_verification_file = models.FileField(
         upload_to='verified_documents/', null=True, blank=True,
         help_text="File used for face recognition. Set to supporting ID for certificates.",
-        storage=EncryptedFileSystemStorage(),
+        storage=EncryptedFirebaseStorage(),
     )
     # Which stamp (office/address) was selected by the user at upload time
     stamp_document       = models.ForeignKey(

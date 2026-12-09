@@ -1,0 +1,706 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}LiveCertifier SA | Live Verification{% endblock %}
+
+{% block extra_head %}
+<style>
+/* ═══════════════════════════════════════════════════
+   PROGRESS STEPPER
+═══════════════════════════════════════════════════ */
+.stepper-wrapper {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 2rem;
+    position: relative;
+    padding: 0 10px;
+}
+.stepper-wrapper::before {
+    content: '';
+    position: absolute;
+    top: 22px; left: 10%; right: 10%;
+    height: 3px;
+    background: rgba(255,255,255,0.12);
+    z-index: 0;
+}
+.stepper-progress-line {
+    position: absolute;
+    top: 22px; left: 10%;
+    height: 3px;
+    background: linear-gradient(90deg, var(--sky-blue), #20a756);
+    z-index: 1;
+    width: 0%;
+    transition: width 0.6s ease;
+}
+.step { display:flex; flex-direction:column; align-items:center; flex:1; position:relative; z-index:2; }
+.step-icon {
+    width:44px; height:44px; border-radius:50%;
+    background:rgba(255,255,255,0.08); border:2px solid rgba(255,255,255,0.15);
+    display:flex; align-items:center; justify-content:center;
+    font-size:1.1rem; color:rgba(255,255,255,0.35);
+    transition:all 0.4s ease; margin-bottom:8px;
+}
+.step.active .step-icon {
+    background:rgba(0,191,255,0.18); border-color:var(--sky-blue); color:var(--sky-blue);
+    animation:pulse-icon 1.6s infinite;
+}
+.step.done  .step-icon { background:var(--green); border-color:var(--green); color:#fff; animation:none; box-shadow:0 0 10px rgba(32,167,86,0.5); }
+.step.error .step-icon { background:rgba(220,53,69,0.25); border-color:#dc3545; color:#dc3545; animation:none; }
+@keyframes pulse-icon {
+    0%,100% { box-shadow:0 0 8px rgba(0,191,255,0.3); }
+    50%      { box-shadow:0 0 20px rgba(0,191,255,0.7); }
+}
+.step-label { font-size:0.72rem; font-weight:600; color:rgba(255,255,255,0.35); text-align:center; max-width:80px; line-height:1.3; transition:color 0.4s; }
+.step.active .step-label { color:var(--sky-blue); }
+.step.done   .step-label { color:rgba(255,255,255,0.75); }
+.step.error  .step-label { color:#dc3545; }
+
+/* ═══════════════════════════════════════════════════
+   STATUS BOX
+═══════════════════════════════════════════════════ */
+.status-box {
+    background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.08);
+    border-radius:12px; padding:1rem 1.4rem; margin-bottom:1.4rem;
+    display:flex; align-items:center; gap:14px; min-height:60px; transition:all 0.4s;
+}
+.status-icon-wrap {
+    width:36px; height:36px; border-radius:50%; flex-shrink:0;
+    display:flex; align-items:center; justify-content:center;
+    font-size:1rem; background:rgba(0,191,255,0.12); color:var(--sky-blue); transition:all 0.4s;
+}
+.status-box.box-success .status-icon-wrap { background:rgba(32,167,86,0.2); color:var(--green); }
+.status-box.box-error   .status-icon-wrap { background:rgba(220,53,69,0.18); color:#dc3545; }
+.status-title { font-weight:700; font-size:0.92rem; color:#fff; margin-bottom:2px; }
+.status-desc  { font-size:0.8rem; color:rgba(255,255,255,0.55); line-height:1.4; }
+.spin { animation:spin 0.85s linear infinite; display:inline-block; }
+@keyframes spin { to { transform:rotate(360deg); } }
+
+/* ═══════════════════════════════════════════════════
+   PAGE LAYOUT
+═══════════════════════════════════════════════════ */
+.live-verification-section { padding:50px 0; background:var(--light-grey); min-height:85vh; }
+.live-content-container {
+    display:flex; flex-wrap:wrap; gap:24px; padding:28px;
+    background:var(--white); border-radius:16px;
+    box-shadow:0 10px 40px rgba(0,0,0,0.15);
+}
+.details-panel {
+    flex:1; min-width:280px; padding:24px;
+    background:var(--white); border-radius:12px;
+    box-shadow:0 4px 20px rgba(0,0,0,0.07);
+}
+.live-cam-panel { flex:1; min-width:300px; padding:24px; background:var(--dark-blue); border-radius:12px; color:#fff; }
+.section-title-small { font-size:1.4rem; font-weight:700; margin-bottom:8px; border-left:4px solid var(--sky-blue); padding-left:12px; }
+.details-panel .section-title-small { color:var(--dark-blue); }
+.live-cam-panel .section-title-small { color:#fff; }
+.subtitle   { font-size:0.88rem; color:#999; margin-bottom:18px; }
+.upload-hint { font-size:0.88rem; color:rgba(255,255,255,0.6); margin-bottom:18px; }
+.detail-item { margin-bottom:12px; font-size:0.95rem; color:var(--dark-blue); }
+.detail-item i { margin-right:8px; }
+.document-preview-container { border:2px dashed var(--sky-blue); border-radius:10px; padding:10px; text-align:center; background:#fff; margin-top:10px; }
+#document-preview { max-width:100%; max-height:200px; border-radius:6px; }
+.full-width-btn { width:100%; }
+
+/* ═══════════════════════════════════════════════════
+   OVAL CAMERA
+═══════════════════════════════════════════════════ */
+.cam-wrapper {
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:14px;
+    margin-bottom:16px;
+}
+
+/* The oval frame */
+.cam-oval {
+    position:relative;
+    width:82%;
+    aspect-ratio: 0.82 / 1;      /* slightly taller than wide = face oval */
+    border-radius:50%;
+    overflow:hidden;
+    background:#000;
+    transition: box-shadow 0.5s ease;
+    box-shadow:
+        0 0 0 3px rgba(0,191,255,0.25),
+        0 0 40px rgba(0,191,255,0.1);
+}
+.cam-oval.active-cam {
+    box-shadow:
+        0 0 0 3px var(--sky-blue),
+        0 0 50px rgba(0,191,255,0.3);
+    animation: oval-pulse 2.4s ease-in-out infinite;
+}
+.cam-oval.scanning {
+    box-shadow:
+        0 0 0 4px var(--sky-blue),
+        0 0 70px rgba(0,191,255,0.5);
+}
+.cam-oval.verified-ok {
+    box-shadow:
+        0 0 0 4px #20a756,
+        0 0 60px rgba(32,167,86,0.5) !important;
+    animation: none !important;
+}
+.cam-oval.verified-fail {
+    box-shadow:
+        0 0 0 4px #dc3545,
+        0 0 50px rgba(220,53,69,0.4) !important;
+    animation: none !important;
+}
+@keyframes oval-pulse {
+    0%,100% { box-shadow: 0 0 0 3px var(--sky-blue), 0 0 30px rgba(0,191,255,0.25); }
+    50%      { box-shadow: 0 0 0 5px var(--sky-blue), 0 0 70px rgba(0,191,255,0.55); }
+}
+
+/* Video + live mesh canvas */
+#live-webcam-feed, #verification-canvas {
+    position:absolute; top:0; left:0;
+    width:100%; height:100%;
+    object-fit:cover;
+    transform:scaleX(-1);
+}
+#verification-canvas { z-index:2; }
+#live-webcam-feed { opacity:0; transition:opacity 0.5s; }
+#live-webcam-feed.active { opacity:1; }
+
+/* Captured still frame canvas (shown after capture) */
+#captured-canvas {
+    position:absolute; top:0; left:0;
+    width:100%; height:100%;
+    object-fit:cover;
+    z-index:3;
+    display:none;
+    transform:scaleX(-1);
+}
+
+/* Face guide dashed oval */
+#face-guide {
+    position:absolute;
+    top:50%; left:50%;
+    transform:translate(-50%,-50%);
+    width:62%; height:68%;
+    border-radius:50%;
+    border:2px dashed rgba(0,191,255,0.45);
+    z-index:4; pointer-events:none;
+    transition: border-color 0.3s, box-shadow 0.3s;
+}
+#face-guide.face-in { border-color:var(--sky-blue); border-style:solid; box-shadow:inset 0 0 20px rgba(0,191,255,0.1); }
+#face-guide.face-ok  { border-color:#20a756; border-style:solid; box-shadow:inset 0 0 25px rgba(32,167,86,0.15); }
+
+/* Scan line sweep */
+#scan-line {
+    position:absolute; left:8%; width:84%;
+    height:2px;
+    background:linear-gradient(90deg, transparent, var(--sky-blue), transparent);
+    box-shadow:0 0 12px var(--sky-blue);
+    z-index:5; display:none; opacity:0;
+    animation: scan-sweep 2s linear infinite;
+}
+@keyframes scan-sweep {
+    0%   { top:8%;  opacity:0;   }
+    5%   { opacity:1; }
+    95%  { opacity:1; }
+    100% { top:92%; opacity:0;   }
+}
+
+/* Scanning overlay (shown during API call) */
+#scanning-overlay {
+    position:absolute; inset:0;
+    background:rgba(10,20,50,0.72);
+    backdrop-filter:blur(2px);
+    z-index:8; display:none;
+    flex-direction:column; align-items:center; justify-content:center; gap:14px;
+    border-radius:50%;
+}
+#scanning-overlay.show { display:flex; }
+.scan-ring {
+    width:70px; height:70px;
+    border-radius:50%;
+    border:3px solid rgba(0,191,255,0.2);
+    border-top-color:var(--sky-blue);
+    border-right-color:var(--sky-blue);
+    animation:spin 1s linear infinite;
+}
+.scan-ring-label { font-size:0.78rem; font-weight:600; color:var(--sky-blue); letter-spacing:1px; text-transform:uppercase; }
+
+/* Cam status badge */
+#cam-status {
+    position:absolute; bottom:12px; left:50%; transform:translateX(-50%);
+    padding:6px 14px; border-radius:20px; z-index:6; font-size:0.78rem;
+    white-space:nowrap; background:rgba(0,0,0,0.6); color:#fff;
+    backdrop-filter:blur(4px); border:1px solid rgba(255,255,255,0.1);
+}
+
+/* Live indicator row */
+.cam-status-row {
+    display:flex; align-items:center; justify-content:center; gap:8px;
+    font-size:0.78rem; color:rgba(255,255,255,0.5);
+}
+.live-dot {
+    width:8px; height:8px; border-radius:50%;
+    background:rgba(0,191,255,0.4);
+}
+.live-dot.on {
+    background:var(--sky-blue);
+    box-shadow:0 0 8px var(--sky-blue);
+    animation:blink 1.3s ease-in-out infinite;
+}
+.live-dot.ok  { background:#20a756; box-shadow:0 0 8px #20a756; animation:none; }
+.live-dot.err { background:#dc3545; box-shadow:0 0 8px #dc3545; animation:none; }
+@keyframes blink { 0%,100%{opacity:1;} 50%{opacity:0.25;} }
+
+/* ═══════════════════════════════════════════════════
+   RESULT CARD
+═══════════════════════════════════════════════════ */
+#result-card { display:none; margin-top:14px; padding:18px; border-radius:12px; text-align:center; }
+#result-card.success-result { background:rgba(32,167,86,0.1); border:2px solid var(--green); }
+#result-card.error-result   { background:rgba(220,53,69,0.08); border:2px solid #dc3545; }
+#result-card .result-icon   { font-size:2.4rem; color:var(--sky-blue); margin-bottom:10px; }
+#result-card.success-result .result-icon { color:var(--green); }
+#result-card.error-result   .result-icon { color:#dc3545; }
+#result-card .result-title  { font-weight:700; font-size:1.05rem; color:#fff; margin-bottom:6px; }
+#result-card .result-desc   { font-size:0.82rem; color:rgba(255,255,255,0.65); margin-bottom:14px; }
+.download-btn {
+    display:inline-flex; align-items:center; gap:8px;
+    padding:11px 26px; background:var(--green); color:#fff;
+    border-radius:8px; font-weight:700; text-decoration:none; transition:background 0.3s;
+}
+.download-btn:hover { background:#17863f; color:#fff; }
+
+@media (max-width:900px) { .live-content-container { flex-direction:column; } }
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+{% endblock %}
+
+{% block content %}
+<section class="live-verification-section">
+  <div class="container live-content-container">
+
+    <!-- ── Left panel ─────────────────────────────────────────── -->
+    <div class="details-panel">
+      <h2 class="section-title-small">Verification Summary</h2>
+      <p class="subtitle">Your document details for this session.</p>
+
+      <div class="detail-item">
+        <i class="fas fa-file-alt sky-blue-accent"></i>
+        <strong>Document Type:</strong> <span id="display-document-type">—</span>
+      </div>
+      <div class="detail-item">
+        <i class="fas fa-envelope sky-blue-accent"></i>
+        <strong>Delivery Email:</strong> <span id="display-email">—</span>
+      </div>
+
+      <h3 class="section-title-small" style="font-size:1rem; margin-top:16px;">Uploaded Document</h3>
+      <div class="document-preview-container">
+        <img id="document-preview" src="" alt="Document Preview" class="img-fluid"
+             onerror="this.style.display='none'; document.getElementById('preview-fallback').style.display='block'">
+        <div id="preview-fallback" style="display:none; padding:16px; color:#aaa;">
+          <i class="fas fa-file-image" style="font-size:2rem;"></i>
+          <p style="margin-top:8px; font-size:0.82rem;">Preview not available</p>
+        </div>
+      </div>
+
+      <div id="back-preview-container" style="display:none; margin-top:12px;">
+        <h3 class="section-title-small" style="font-size:1rem;">Back of Document</h3>
+        <div class="document-preview-container">
+          <img id="document-back-preview" src="" alt="Document Back" class="img-fluid" onerror="this.style.display='none'">
+        </div>
+      </div>
+
+      <div id="id-card-preview-container" style="display:none; margin-top:12px;">
+        <h3 class="section-title-small" style="font-size:1rem; color:#20a756;">
+          <i class="fas fa-id-card me-2"></i>Face Comparison Source
+        </h3>
+        <div class="document-preview-container" style="border-color:#20a756;">
+          <img id="id-card-preview" src="" alt="Supporting ID" class="img-fluid" onerror="this.style.display='none'">
+          <p style="font-size:0.76rem; color:#20a756; margin-top:6px;">
+            <i class="fas fa-info-circle me-1"></i>Your live face will be compared against this ID photo
+          </p>
+        </div>
+      </div>
+
+      <button id="start-cam-btn" class="btn btn-primary mt-4 full-width-btn">
+        <i class="fas fa-video me-2"></i> Proceed to Live Verification
+      </button>
+    </div>
+
+    <!-- ── Right panel ─────────────────────────────────────────── -->
+    <div class="live-cam-panel">
+      <h2 class="section-title-small">Live Biometric Verification</h2>
+      <p id="cam-hint" class="upload-hint">Click "Proceed" to allow camera access and begin.</p>
+
+      <!-- Stepper -->
+      <div class="stepper-wrapper" id="stepper">
+        <div class="stepper-progress-line" id="stepper-line"></div>
+        <div class="step" id="step-doc">
+          <div class="step-icon"><i class="fas fa-file-check"></i></div>
+          <div class="step-label">Document<br>Verified</div>
+        </div>
+        <div class="step" id="step-id">
+          <div class="step-icon"><i class="fas fa-id-card"></i></div>
+          <div class="step-label">ID<br>Validated</div>
+        </div>
+        <div class="step" id="step-face">
+          <div class="step-icon"><i class="fas fa-user-check"></i></div>
+          <div class="step-label">Face<br>Matched</div>
+        </div>
+        <div class="step" id="step-cert">
+          <div class="step-icon"><i class="fas fa-certificate"></i></div>
+          <div class="step-label">Certified<br>PDF Ready</div>
+        </div>
+      </div>
+
+      <!-- Status box -->
+      <div class="status-box box-loading" id="status-box">
+        <div class="status-icon-wrap"><i class="fas fa-clock"></i></div>
+        <div class="status-text">
+          <div class="status-title" id="status-title">Waiting to start</div>
+          <div class="status-desc"  id="status-desc">Click "Proceed" to begin the verification process.</div>
+        </div>
+      </div>
+
+      <!-- Oval camera -->
+      <div class="cam-wrapper">
+        <div class="cam-oval" id="cam-oval">
+          <video id="live-webcam-feed" autoplay playsinline muted></video>
+          <canvas id="verification-canvas"></canvas>
+          <canvas id="captured-canvas"></canvas>
+          <div id="face-guide"></div>
+          <div id="scan-line"></div>
+
+          <!-- Scanning overlay — shown during API call -->
+          <div id="scanning-overlay">
+            <div class="scan-ring"></div>
+            <div class="scan-ring-label">Analysing</div>
+          </div>
+
+          <div id="cam-status">
+            <i class="fas fa-camera-retro me-1"></i> Awaiting camera access
+          </div>
+        </div>
+
+        <!-- Live / status indicator row below oval -->
+        <div class="cam-status-row">
+          <div class="live-dot" id="live-dot"></div>
+          <span id="cam-status-label">Camera off</span>
+        </div>
+      </div>
+
+      <!-- Capture button -->
+      <div id="verification-controls" style="display:none;">
+        <button id="capture-btn" class="btn primary-btn full-width-btn">
+          <i class="fas fa-camera me-2" id="capture-btn-icon"></i>
+          <span id="capture-btn-text">Capture &amp; Certify</span>
+        </button>
+      </div>
+
+      <!-- Result card -->
+      <div id="result-card">
+        <div class="result-icon" id="result-icon"><i class="fas fa-check-circle"></i></div>
+        <div class="result-title" id="result-title"></div>
+        <div class="result-desc"  id="result-desc"></div>
+        <div id="result-actions"></div>
+      </div>
+    </div>
+
+  </div>
+</section>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+
+    /* ── DOM ─────────────────────────────────────────────────── */
+    const videoEl        = document.getElementById('live-webcam-feed');
+    const meshCanvas     = document.getElementById('verification-canvas');
+    const capturedCanvas = document.getElementById('captured-canvas');
+    const ctx            = meshCanvas.getContext('2d');
+    const capturedCtx    = capturedCanvas.getContext('2d');
+    const camStatus      = document.getElementById('cam-status');
+    const camHint        = document.getElementById('cam-hint');
+    const startCamBtn    = document.getElementById('start-cam-btn');
+    const verifyControls = document.getElementById('verification-controls');
+    const captureBtn     = document.getElementById('capture-btn');
+    const docPreview     = document.getElementById('document-preview');
+    const resultCard     = document.getElementById('result-card');
+    const stepperLine    = document.getElementById('stepper-line');
+    const camOval        = document.getElementById('cam-oval');
+    const faceGuide      = document.getElementById('face-guide');
+    const scanLine       = document.getElementById('scan-line');
+    const scanOverlay    = document.getElementById('scanning-overlay');
+    const liveDot        = document.getElementById('live-dot');
+    const camStatusLabel = document.getElementById('cam-status-label');
+
+    /* ── sessionStorage ──────────────────────────────────────── */
+    const email           = sessionStorage.getItem('delivery_email')         || '';
+    const docType         = sessionStorage.getItem('document_type')          || '';
+    const uploadedUrl     = sessionStorage.getItem('uploaded_file_url')      || '';
+    const extractedId     = sessionStorage.getItem('extracted_id')           || '';
+    const uploadedBackUrl = sessionStorage.getItem('uploaded_back_file_url') || '';
+    const faceVerUrl      = sessionStorage.getItem('face_verification_url')  || '';
+
+    document.getElementById('display-email').textContent         = email   || '—';
+    document.getElementById('display-document-type').textContent = docType || '—';
+
+    if (uploadedUrl) {
+        docPreview.src = uploadedUrl.startsWith('/media/')
+            ? uploadedUrl : '/media/verified_documents/' + uploadedUrl.split('/').pop();
+    }
+    if (uploadedBackUrl) {
+        const bc = document.getElementById('back-preview-container');
+        document.getElementById('document-back-preview').src = uploadedBackUrl.startsWith('/media/')
+            ? uploadedBackUrl : '/media/verified_documents/' + uploadedBackUrl.split('/').pop();
+        bc.style.display = 'block';
+    }
+    if (faceVerUrl) {
+        const ic = document.getElementById('id-card-preview-container');
+        document.getElementById('id-card-preview').src = faceVerUrl.startsWith('/media/')
+            ? faceVerUrl : '/media/verified_documents/' + faceVerUrl.split('/').pop();
+        ic.style.display = 'block';
+    }
+
+    /* ── Stepper ─────────────────────────────────────────────── */
+    const stepEls = ['step-doc','step-id','step-face','step-cert'].map(id => document.getElementById(id));
+    const lineWidths = ['0%','33%','66%','100%'];
+
+    function setStep(index, state) {
+        stepEls[index].className = 'step ' + (state === 'pending' ? '' : state);
+        const icon = stepEls[index].querySelector('.step-icon i');
+        const icons = ['fa-file-check','fa-id-card','fa-user-check','fa-certificate'];
+        if (state === 'done')   icon.className = 'fas fa-check';
+        else if (state === 'error') icon.className = 'fas fa-times';
+        else icon.className = 'fas ' + icons[index];
+        if (state === 'done' || state === 'active') stepperLine.style.width = lineWidths[index];
+    }
+
+    /* ── Status box ──────────────────────────────────────────── */
+    function setStatus(type, title, desc, iconClass) {
+        const box = document.getElementById('status-box');
+        box.className = 'status-box box-' + type;
+        document.getElementById('status-title').textContent = title;
+        document.getElementById('status-desc').textContent  = desc;
+        box.querySelector('.status-icon-wrap').innerHTML =
+            `<i class="${iconClass}${type === 'loading' ? ' spin' : ''}"></i>`;
+    }
+
+    /* ── CSRF ────────────────────────────────────────────────── */
+    function getCookie(name) {
+        const val = `; ${document.cookie}`;
+        const parts = val.split(`; ${name}=`);
+        return parts.length === 2 ? parts.pop().split(';').shift() : '';
+    }
+
+    /* ── MediaPipe ───────────────────────────────────────────── */
+    const faceMesh = new FaceMesh({
+        locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${f}`
+    });
+    faceMesh.setOptions({ maxNumFaces:1, refineLandmarks:true, minDetectionConfidence:0.5, minTrackingConfidence:0.5 });
+
+    faceMesh.onResults(results => {
+        meshCanvas.width  = videoEl.videoWidth;
+        meshCanvas.height = videoEl.videoHeight;
+        ctx.clearRect(0, 0, meshCanvas.width, meshCanvas.height);
+
+        const faceDetected = results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0;
+        faceGuide.className = faceDetected ? 'face-in' : '';
+
+        if (results.multiFaceLandmarks) {
+            for (const lm of results.multiFaceLandmarks) {
+                drawConnectors(ctx, lm, FACEMESH_TESSELATION,  {color:'rgba(0,191,255,0.18)', lineWidth:0.5});
+                drawConnectors(ctx, lm, FACEMESH_FACE_OVAL,    {color:'rgba(0,191,255,0.7)',  lineWidth:1.8});
+                drawConnectors(ctx, lm, FACEMESH_RIGHT_EYE,    {color:'rgba(0,191,255,0.9)',  lineWidth:1.5});
+                drawConnectors(ctx, lm, FACEMESH_LEFT_EYE,     {color:'rgba(0,191,255,0.9)',  lineWidth:1.5});
+                drawConnectors(ctx, lm, FACEMESH_LIPS,         {color:'rgba(0,191,255,0.75)', lineWidth:1.2});
+            }
+        }
+    });
+
+    /* ── Start camera ────────────────────────────────────────── */
+    startCamBtn.addEventListener('click', async () => {
+        startCamBtn.disabled = true;
+        camStatus.innerHTML = '<i class="fas fa-circle-notch spin me-1"></i> Requesting camera…';
+        setStep(0,'done'); setStep(1,'done'); setStep(2,'active');
+        setStatus('loading','Camera Starting','Please allow camera access when prompted.','fas fa-camera');
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ video:{facingMode:'user'} });
+            videoEl.srcObject = stream;
+            videoEl.onloadedmetadata = () => {
+                videoEl.play();
+                camStatus.style.display = 'none';
+
+                ;(async function onFrame() {
+                    if (!videoEl.paused && !videoEl.ended) await faceMesh.send({image:videoEl});
+                    requestAnimationFrame(onFrame);
+                })();
+
+                videoEl.classList.add('active');
+                camOval.classList.add('active-cam');
+                scanLine.style.display = 'block';
+                liveDot.classList.add('on');
+                camStatusLabel.textContent = 'Live — align your face inside the oval';
+                startCamBtn.style.display = 'none';
+                verifyControls.style.display = 'block';
+                camHint.textContent = 'Centre your face inside the oval guide, then click Capture.';
+                setStatus('loading','Ready to Verify','Look directly at the camera, then click "Capture & Certify".','fas fa-user-circle');
+            };
+        } catch (err) {
+            camStatus.innerHTML = '<i class="fas fa-ban me-1"></i> Camera access denied';
+            startCamBtn.disabled = false;
+            setStep(2,'error');
+            setStatus('error','Camera Denied','Allow camera permissions in your browser and reload.','fas fa-ban');
+            liveDot.className = 'live-dot err';
+            camStatusLabel.textContent = 'Camera denied';
+        }
+    });
+
+    /* ── Capture & certify ───────────────────────────────────── */
+    captureBtn.addEventListener('click', async () => {
+        if (videoEl.readyState !== videoEl.HAVE_ENOUGH_DATA) {
+            setStatus('error','Camera Not Ready','Please wait a moment.','fas fa-exclamation');
+            return;
+        }
+
+        captureBtn.disabled = true;
+        verifyControls.style.display = 'none';
+
+        /* 1 ── Capture frame and freeze the display */
+        capturedCanvas.width  = videoEl.videoWidth;
+        capturedCanvas.height = videoEl.videoHeight;
+        capturedCtx.drawImage(videoEl, 0, 0);
+
+        // Stop live feed — show the still frame
+        videoEl.pause();
+        const stream = videoEl.srcObject;
+        if (stream) stream.getTracks().forEach(t => t.stop());
+        videoEl.classList.remove('active');
+        capturedCanvas.style.display = 'block';
+        scanLine.style.display = 'none';
+        meshCanvas.style.display = 'none';
+
+        // Animate oval to scanning state
+        camOval.classList.remove('active-cam');
+        camOval.classList.add('scanning');
+
+        const btnIcon = document.getElementById('capture-btn-icon');
+        const btnText = document.getElementById('capture-btn-text');
+        function setBtnStep(icon, text, spinning) {
+            btnIcon.className = `fas ${icon} me-2${spinning ? ' spin' : ''}`;
+            btnText.textContent = text;
+            verifyControls.style.display = 'block';
+        }
+
+        /* 2 ── Show scanning overlay over the frozen face */
+        scanOverlay.classList.add('show');
+        setStep(2,'active');
+        setStatus('loading','Analysing Face…','Comparing biometric data against your document. Please wait.','fas fa-circle-notch');
+        liveDot.className = 'live-dot on';
+        camStatusLabel.textContent = 'Analysing…';
+
+        try {
+            const blob = await new Promise(r => {
+                const tmp = document.createElement('canvas');
+                tmp.width  = videoEl.videoWidth;
+                tmp.height = videoEl.videoHeight;
+                tmp.getContext('2d').drawImage(capturedCanvas, 0, 0);
+                tmp.toBlob(r, 'image/jpeg', 0.92);
+            });
+            const faceFile = new File([blob], 'live_face.jpg', {type:'image/jpeg'});
+            const filename = uploadedUrl.split('/').pop();
+
+            const formData = new FormData();
+            formData.append('live_face',         faceFile);
+            formData.append('document_type',     docType);
+            formData.append('uploaded_file_url', filename);
+            formData.append('extracted_id',      extractedId);
+            if (uploadedBackUrl) formData.append('uploaded_back_file_url', uploadedBackUrl.split('/').pop());
+            if (faceVerUrl)      formData.append('face_verification_url', faceVerUrl);
+            if (email)           formData.append('delivery_email', email);
+
+            const resp = await fetch('/certify/', {
+                method: 'POST',
+                headers: {'X-CSRFToken': getCookie('csrftoken')},
+                body: formData
+            });
+            const data = await resp.json();
+
+            /* 3 ── Handle result */
+            scanOverlay.classList.remove('show');
+
+            if (resp.ok) {
+                /* SUCCESS — green oval, green face guide */
+                camOval.classList.remove('scanning');
+                camOval.classList.add('verified-ok');
+                faceGuide.className = 'face-ok';
+                liveDot.className   = 'live-dot ok';
+                camStatusLabel.textContent = 'Verified';
+
+                setStep(2,'done'); setStep(3,'done');
+                stepperLine.style.width = '100%';
+                setStatus('success','Certification Complete!','Your document has been verified and certified.','fas fa-check-circle');
+
+                resultCard.className = 'result-card success-result';
+                resultCard.style.display = 'block';
+                document.getElementById('result-icon').innerHTML = '<i class="fas fa-check-circle"></i>';
+                document.getElementById('result-title').textContent = 'Document Certified Successfully';
+                document.getElementById('result-desc').textContent  = 'Your certified PDF is ready to download.';
+                document.getElementById('result-actions').innerHTML = `
+                    <a href="${data.pdf_path}" target="_blank" class="download-btn">
+                        <i class="fas fa-download"></i> Download Certified PDF
+                    </a>`;
+                sessionStorage.clear();
+
+            } else {
+                /* FAIL — red oval */
+                const msg = data.message || data.error || 'Verification failed. Please try again.';
+                camOval.classList.remove('scanning');
+                camOval.classList.add('verified-fail');
+                faceGuide.className = '';
+                liveDot.className   = 'live-dot err';
+                camStatusLabel.textContent = 'Verification failed';
+
+                setStep(2,'error');
+                setStatus('error','Verification Failed', msg,'fas fa-times-circle');
+
+                resultCard.className = 'result-card error-result';
+                resultCard.style.display = 'block';
+                document.getElementById('result-icon').innerHTML = '<i class="fas fa-times-circle"></i>';
+                document.getElementById('result-title').textContent = 'Could Not Certify';
+                document.getElementById('result-desc').textContent  = msg;
+                document.getElementById('result-actions').innerHTML = `
+                    <button onclick="location.reload()" class="btn primary-btn" style="margin-top:10px; width:100%;">
+                        <i class="fas fa-redo me-2"></i> Try Again
+                    </button>`;
+
+                // Re-enable after short delay so user can read the message
+                setTimeout(() => {
+                    captureBtn.disabled = false;
+                    verifyControls.style.display = 'block';
+                    setBtnStep('fa-redo', 'Try Again', false);
+                }, 1200);
+            }
+
+        } catch (err) {
+            scanOverlay.classList.remove('show');
+            camOval.classList.remove('scanning');
+            camOval.classList.add('verified-fail');
+            setStep(2,'error');
+            setStatus('error','Unexpected Error', err.message,'fas fa-exclamation-triangle');
+            liveDot.className = 'live-dot err';
+            captureBtn.disabled = false;
+            verifyControls.style.display = 'block';
+            setBtnStep('fa-redo','Try Again',false);
+        }
+    });
+
+    /* ── Initial state ───────────────────────────────────────── */
+    setStep(0,'done'); setStep(1,'done'); setStep(2,'active'); setStep(3,'pending');
+    stepperLine.style.width = '33%';
+    setStatus('loading','Ready','Click "Proceed to Live Verification" to start the camera.','fas fa-clock');
+});
+</script>
+{% endblock %}

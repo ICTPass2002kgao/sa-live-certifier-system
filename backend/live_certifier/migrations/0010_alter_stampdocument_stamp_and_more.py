@@ -15,7 +15,7 @@ class Migration(migrations.Migration):
         migrations.AlterField(
             model_name='stampdocument',
             name='stamp',
-            field=models.ImageField(blank=True, null=True, storage=live_certifier.storage.EncryptedFileSystemStorage(), upload_to='stamps', verbose_name='Stamp_image'),
+            field=models.ImageField(blank=True, null=True, storage=live_certifier.storage.EncryptedFirebaseStorage(), upload_to='stamps', verbose_name='Stamp_image'),
         ),
         migrations.AlterField(
             model_name='verifieddocument',
@@ -25,7 +25,7 @@ class Migration(migrations.Migration):
         migrations.AlterField(
             model_name='verifieddocument',
             name='document_file',
-            field=models.FileField(db_index=True, storage=live_certifier.storage.EncryptedFileSystemStorage(), upload_to='verified_documents/'),
+            field=models.FileField(db_index=True, storage=live_certifier.storage.EncryptedFirebaseStorage(), upload_to='verified_documents/'),
         ),
         migrations.AlterField(
             model_name='verifieddocument',
@@ -35,6 +35,6 @@ class Migration(migrations.Migration):
         migrations.AlterField(
             model_name='verifieddocument',
             name='face_verification_file',
-            field=models.FileField(blank=True, help_text='File used for face recognition. Set to supporting ID for certificates.', null=True, storage=live_certifier.storage.EncryptedFileSystemStorage(), upload_to='verified_documents/'),
+            field=models.FileField(blank=True, help_text='File used for face recognition. Set to supporting ID for certificates.', null=True, storage=live_certifier.storage.EncryptedFirebaseStorage(), upload_to='verified_documents/'),
         ),
     ]

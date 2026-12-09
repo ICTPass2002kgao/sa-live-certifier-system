@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}LiveCertifier SA - Digital Certification{% endblock %}
+
+{% block content %}
+<section class="hero-section">
+    <div class="container">
+        <h1 class="animate__animated animate__fadeInUp">Certify Your Documents. Online. Securely. Instantly.</h1>
+        <p class="animate__animated animate__fadeInUp animate__delay-1s">
+            Empowering Citizens Across South Africa with Seamless Digital Certification.
+        </p>
+        <a href="#how-it-works" class="btn primary-btn animate__animated animate__fadeInUp animate__delay-2s">Get Started</a>
+        <div class="scroll-down-indicator animate__animated animate__bounce animate__infinite animate__delay-3s">
+            <br>
+            <i class="fas fa-chevron-down"></i>
+        </div>
+    </div>
+</section>
+
+<section id="how-it-works" class="features-section">
+    <div class="container">
+        <h2 class="section-title">Our Simple Process</h2>
+        <div class="feature-cards">
+            <div class="card">
+                <i class="fas fa-upload sky-blue-accent"></i>
+                <h3>1. Upload Your Document</h3>
+                <p>Securely submit your documents through our encrypted portal.</p>
+            </div>
+            <div class="card">
+                <i class="fas fa-search sky-blue-accent"></i>
+                <h3>2. Secure Verification</h3>
+                <p>Our advanced system and team verify the authenticity and data.</p>
+            </div>
+            <div class="card">
+                <i class="fas fa-file-invoice sky-blue-accent"></i>
+                <h3>3. Instant Certification</h3>
+                <p>Receive your officially certified document in moments.</p>
+            </div>
+        </div>
+
+        <div class="cta-button-section">
+            <a href="{% url 'verify' %}" class="btn certify-now-btn">
+                Certify Your Document Now <i class="fas fa-arrow-right"></i>
+            </a>
+        </div>
+    </div>
+</section>
+
+<section class="security-section">
+    <div class="container">
+        <h2 class="section-title">Your Documents. Your Security. Our Priority.</h2>
+        <div class="security-points">
+            <p><i class="fas fa-lock sky-blue-accent"></i> End-to-End Encryption</p>
+            <p><i class="fas fa-server sky-blue-accent"></i> Secure Cloud Infrastructure</p>
+            <p><i class="fas fa-user-shield sky-blue-accent"></i> Strict Data Privacy</p>
+        </div>
+    </div>
+</section>
+{% endblock %}

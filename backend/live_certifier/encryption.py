@@ -50,7 +50,7 @@ field_fernet: Fernet = get_fernet('FIELD_ENCRYPTION_KEY')
 
 
 # ---------------------------------------------------------------------------
-# File helpers (used by EncryptedFileSystemStorage)
+# File helpers (used by EncryptedFirebaseStorage)
 # ---------------------------------------------------------------------------
 
 def encrypt_bytes(data: bytes) -> bytes:
