@@ -20,7 +20,8 @@ from django.shortcuts import render
 from django.template.loader import get_template
 from datetime import date, datetime, timedelta
 
-from deepface import DeepFace
+# DeepFace is imported lazily inside verify_faces() to avoid loading
+# TensorFlow + RetinaFace at Django startup — those alone use ~1.5 GB RAM.
 from django.conf import settings
 from django.core.exceptions import SuspiciousOperation
 from fpdf import FPDF
@@ -1290,6 +1291,9 @@ def verify_faces(face1_path, face2_path, threshold=0.45):
 
     enforce_detection=True: if no face is detected in either image, fail.
     """
+    # Lazy import — keeps TensorFlow + RetinaFace out of Django startup memory.
+    from deepface import DeepFace
+
     STRICT_THRESHOLD = threshold
     try:
         logger.info(f"Starting face verification: document={face1_path}, live={face2_path}")

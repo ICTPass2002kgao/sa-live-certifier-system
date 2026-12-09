@@ -1,25 +1,15 @@
-# my_document_app/ml_utils.py
+# live_certifier/utils.py
 
 import logging
 import os
-
-import torch
-import torch.nn.functional as F
-from torchvision import transforms, models
-from PIL import Image
 from io import BytesIO
 
 logger = logging.getLogger('live_certifier')
 
 # --- CONFIGURATION ---
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model.pth")
-
 CONF_THRESHOLD = 0.7
-DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-# NOTE: Since you do not have the datasets/train directory in production,
-# you MUST manually define the classes list in the correct order.
 CLASSES = [
     "Birth Certificate",
     "Death Certificate",
@@ -33,56 +23,93 @@ CLASSES = [
 ]
 NUM_CLASSES = len(CLASSES)
 
-# --- DATA TRANSFORMS ---
-TRANSFORM = transforms.Compose([
-    transforms.Resize((224, 224)),
-    transforms.ToTensor(),
-    transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
-])
+# --- LAZY MODEL STATE ---
+# Nothing is imported or loaded at module import time.
+# The model and transforms are created on the first call to get_prediction().
+_model = None
+_transform = None
+_device = None
 
-# --- MODEL LOADING (HAPPENS ONCE WHEN IMPORTED) ---
-try:
-    logger.info("Loading PyTorch model...")
-    model = models.resnet18(pretrained=False)
-    num_features = model.fc.in_features
-    model.fc = torch.nn.Linear(num_features, NUM_CLASSES)
-    model.load_state_dict(torch.load(MODEL_PATH, map_location=DEVICE))
-    model.to(DEVICE)
-    model.eval()
-    GLOBAL_MODEL = model
-    logger.info("PyTorch model loaded successfully.")
-except Exception as e:
-    logger.error(
-        f"Could not load model from {MODEL_PATH}. Check file path and classes. Details: {e}"
-    )
-    GLOBAL_MODEL = None
-# --- PREDICTION FUNCTION ---
+
+def _load_model():
+    """Load PyTorch + torchvision on first use, not at import time."""
+    global _model, _transform, _device
+
+    import torch
+    import torch.nn.functional as F
+    from torchvision import transforms, models
+
+    _device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    _transform = transforms.Compose([
+        transforms.Resize((224, 224)),
+        transforms.ToTensor(),
+        transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
+    ])
+
+    try:
+        logger.info("Loading PyTorch document-classification model...")
+        model = models.resnet18(weights=None)
+        num_features = model.fc.in_features
+        model.fc = torch.nn.Linear(num_features, NUM_CLASSES)
+        model.load_state_dict(torch.load(MODEL_PATH, map_location=_device))
+        model.to(_device)
+        model.eval()
+        _model = model
+        logger.info("PyTorch model loaded successfully.")
+    except Exception as e:
+        logger.error(f"Could not load model from {MODEL_PATH}: {e}")
+        _model = None
+
+
 def get_prediction(image_file_data):
     """
-    Takes raw image file data, runs prediction, and returns a single predicted class string.
-    Returns 'PDF Document' for PDF bytes (cannot be classified by a CNN).
+    Classify a document image. Returns a class label string.
+    Loads the model on first call — subsequent calls reuse the loaded model.
     """
-    if GLOBAL_MODEL is None:
-        return "Model Unavailable - Check startup logs."
+    global _model, _transform, _device
 
-    # Detect PDF by magic bytes — Pillow cannot open PDFs
+    # Detect PDF by magic bytes — Pillow cannot classify PDFs
     if image_file_data[:4] == b'%PDF':
         return "PDF Document"
 
+    if _model is None and _transform is None:
+        _load_model()
+
+    if _model is None:
+        return "Model Unavailable - Check startup logs."
+
     try:
+        import torch
+        import torch.nn.functional as F
+        from PIL import Image
+
         img = Image.open(BytesIO(image_file_data)).convert("RGB")
-        img_tensor = TRANSFORM(img).unsqueeze(0).to(DEVICE)
+        img_tensor = _transform(img).unsqueeze(0).to(_device)
 
         with torch.no_grad():
-            outputs = GLOBAL_MODEL(img_tensor)
+            outputs = _model(img_tensor)
             probs = F.softmax(outputs, dim=1)
             max_prob, pred_idx = torch.max(probs, 1)
 
             if max_prob.item() < CONF_THRESHOLD:
                 return "Unknown Document"
-            else:
-                return CLASSES[pred_idx.item()]
+            return CLASSES[pred_idx.item()]
 
     except Exception as e:
-        logger.error(f"Prediction processing error: {e}", exc_info=True)
+        logger.error(f"Prediction error: {e}", exc_info=True)
         return "Error during prediction processing"
+
+
+# Keep GLOBAL_MODEL as a property so existing references in views.py still work
+class _ModelProxy:
+    @property
+    def GLOBAL_MODEL(self):
+        return _model
+
+import sys
+sys.modules[__name__].__class__ = type(
+    '_UtilsModule',
+    (type(sys.modules[__name__]),),
+    {'GLOBAL_MODEL': property(lambda self: _model)}
+)
