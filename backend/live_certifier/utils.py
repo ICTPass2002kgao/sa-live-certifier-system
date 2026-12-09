@@ -1,115 +1,80 @@
 # live_certifier/utils.py
+#
+# Document-type classifier using the exported ONNX model.
+# No PyTorch or TensorFlow dependency — onnxruntime only.
 
 import logging
 import os
 from io import BytesIO
 
+import numpy as np
+from PIL import Image
+
 logger = logging.getLogger('live_certifier')
 
-# --- CONFIGURATION ---
-MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model.pth")
+MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'model.onnx')
 CONF_THRESHOLD = 0.7
 
 CLASSES = [
-    "Birth Certificate",
-    "Death Certificate",
-    "Drivers License",
-    "ID",
-    "Marriage Certificate",
-    "Matric Certificate",
-    "Sa_Passport",
-    "Unsupported Document",
-    "Vut qualification",
+    'Birth Certificate',
+    'Death Certificate',
+    'Drivers License',
+    'ID',
+    'Marriage Certificate',
+    'Matric Certificate',
+    'Sa_Passport',
+    'Unsupported Document',
+    'Vut qualification',
 ]
-NUM_CLASSES = len(CLASSES)
 
-# --- LAZY MODEL STATE ---
-# Nothing is imported or loaded at module import time.
-# The model and transforms are created on the first call to get_prediction().
-_model = None
-_transform = None
-_device = None
+# Lazy singleton — loaded on first call to get_prediction().
+_session = None
 
 
-def _load_model():
-    """Load PyTorch + torchvision on first use, not at import time."""
-    global _model, _transform, _device
-
-    import torch
-    import torch.nn.functional as F
-    from torchvision import transforms, models
-
-    _device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-    _transform = transforms.Compose([
-        transforms.Resize((224, 224)),
-        transforms.ToTensor(),
-        transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
-    ])
-
-    try:
-        logger.info("Loading PyTorch document-classification model...")
-        model = models.resnet18(weights=None)
-        num_features = model.fc.in_features
-        model.fc = torch.nn.Linear(num_features, NUM_CLASSES)
-        model.load_state_dict(torch.load(MODEL_PATH, map_location=_device))
-        model.to(_device)
-        model.eval()
-        _model = model
-        logger.info("PyTorch model loaded successfully.")
-    except Exception as e:
-        logger.error(f"Could not load model from {MODEL_PATH}: {e}")
-        _model = None
+def _load_session():
+    global _session
+    import onnxruntime as ort
+    logger.info('Loading ONNX document-classifier...')
+    _session = ort.InferenceSession(MODEL_PATH, providers=['CPUExecutionProvider'])
+    logger.info('ONNX model loaded.')
 
 
-def get_prediction(image_file_data):
-    """
-    Classify a document image. Returns a class label string.
-    Loads the model on first call — subsequent calls reuse the loaded model.
-    """
-    global _model, _transform, _device
+def _preprocess(image_bytes: bytes) -> np.ndarray:
+    """Resize, normalise, and return a (1, 3, 224, 224) float32 array."""
+    img = Image.open(BytesIO(image_bytes)).convert('RGB').resize((224, 224))
+    arr = np.array(img, dtype=np.float32) / 255.0
+    mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+    std  = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+    arr = (arr - mean) / std
+    return arr.transpose(2, 0, 1)[np.newaxis]  # (1, 3, 224, 224)
 
-    # Detect PDF by magic bytes — Pillow cannot classify PDFs
+
+def get_prediction(image_file_data: bytes) -> str:
+    """Classify a document image. Loads the ONNX model on first call."""
     if image_file_data[:4] == b'%PDF':
-        return "PDF Document"
+        return 'PDF Document'
 
-    if _model is None and _transform is None:
-        _load_model()
+    if _session is None:
+        _load_session()
 
-    if _model is None:
-        return "Model Unavailable - Check startup logs."
+    if _session is None:
+        return 'Model Unavailable - Check startup logs.'
 
     try:
-        import torch
-        import torch.nn.functional as F
-        from PIL import Image
+        tensor = _preprocess(image_file_data)
+        logits = _session.run(['output'], {'input': tensor})[0][0]
+        probs  = np.exp(logits) / np.exp(logits).sum()
+        idx    = int(np.argmax(probs))
+        conf   = float(probs[idx])
 
-        img = Image.open(BytesIO(image_file_data)).convert("RGB")
-        img_tensor = _transform(img).unsqueeze(0).to(_device)
-
-        with torch.no_grad():
-            outputs = _model(img_tensor)
-            probs = F.softmax(outputs, dim=1)
-            max_prob, pred_idx = torch.max(probs, 1)
-
-            if max_prob.item() < CONF_THRESHOLD:
-                return "Unknown Document"
-            return CLASSES[pred_idx.item()]
+        if conf < CONF_THRESHOLD:
+            return 'Unknown Document'
+        return CLASSES[idx]
 
     except Exception as e:
-        logger.error(f"Prediction error: {e}", exc_info=True)
-        return "Error during prediction processing"
+        logger.error(f'ONNX prediction error: {e}', exc_info=True)
+        return 'Error during prediction processing'
 
 
-# Keep GLOBAL_MODEL as a property so existing references in views.py still work
-class _ModelProxy:
-    @property
-    def GLOBAL_MODEL(self):
-        return _model
-
-import sys
-sys.modules[__name__].__class__ = type(
-    '_UtilsModule',
-    (type(sys.modules[__name__]),),
-    {'GLOBAL_MODEL': property(lambda self: _model)}
-)
+# Compatibility shim — views.py health check reads ml_utils.GLOBAL_MODEL
+GLOBAL_MODEL = property(lambda self: _session)
