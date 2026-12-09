@@ -20,8 +20,10 @@ from django.shortcuts import render
 from django.template.loader import get_template
 from datetime import date, datetime, timedelta
 
-# DeepFace is imported lazily inside verify_faces() to avoid loading
-# TensorFlow + RetinaFace at Django startup — those alone use ~1.5 GB RAM.
+# InsightFace app singleton — loaded lazily on first verify_faces() call.
+_insightface_app = None
+
+# DeepFace replaced by InsightFace — no TensorFlow dependency.
 from django.conf import settings
 from django.core.exceptions import SuspiciousOperation
 from fpdf import FPDF
@@ -607,7 +609,7 @@ def verify(request):
 
     Gate 3a: Re-extracts and validates the SA ID from the stored document,
              then checks it matches the ID stored in the database at upload time.
-    Gate 3b: DeepFace ArcFace biometric comparison.
+    Gate 3b: InsightFace ArcFace biometric comparison.
     Gate 4:  Stamp + certified PDF generation.
     """
     if RATELIMIT_AVAILABLE:
@@ -1283,61 +1285,69 @@ def save_uploaded_file_to_disk(uploaded_file, prefix="file"):
 
 def verify_faces(face1_path, face2_path, threshold=0.45):
     """
-    Gate 3b: Compares two face images using DeepFace ArcFace.
+    Gate 3b: Compares two face images using InsightFace ArcFace (buffalo_sc).
 
-    threshold — the maximum cosine distance to accept as the same person.
-      Default 0.45 is strict, appropriate for live-face vs ID document.
-      Pass 0.55 for card-vs-card comparisons (both printed photos, same quality).
+    threshold — cosine similarity minimum to accept as the same person.
+      InsightFace returns similarity (higher = more similar), unlike DeepFace
+      which returns distance (lower = more similar).
+      Default 0.35 is strict for live-face vs ID document.
+      Pass 0.30 for card-vs-card comparisons (both printed photos).
 
-    enforce_detection=True: if no face is detected in either image, fail.
+    Returns False if no face is detected in either image.
     """
-    # Lazy import — keeps TensorFlow + RetinaFace out of Django startup memory.
-    from deepface import DeepFace
+    # Lazy import — onnxruntime + insightface stay out of Django startup memory.
+    import cv2
+    from insightface.app import FaceAnalysis
 
-    STRICT_THRESHOLD = threshold
-    try:
-        logger.info(f"Starting face verification: document={face1_path}, live={face2_path}")
-
-        result = DeepFace.verify(
-            img1_path=face1_path,
-            img2_path=face2_path,
-            enforce_detection=True,   # Fail if no face detected — no loopholes
-            model_name="ArcFace",
-            detector_backend="opencv",
+    # Module-level singleton so the ONNX models load once per process.
+    global _insightface_app
+    if _insightface_app is None:
+        logger.info("Loading InsightFace buffalo_sc model (first request)...")
+        _insightface_app = FaceAnalysis(
+            name='buffalo_sc',
+            providers=['CPUExecutionProvider'],
         )
+        _insightface_app.prepare(ctx_id=0, det_size=(640, 640))
+        logger.info("InsightFace model loaded.")
 
-        distance  = result.get('distance', 1.0)
-        threshold = result.get('threshold', 0.68)
-        model_verified = result['verified']
+    try:
+        logger.info(f"Starting face verification: doc={face1_path}, live={face2_path}")
 
-        # Apply our stricter threshold on top of the model result
-        is_same = model_verified and (distance <= STRICT_THRESHOLD)
+        img1 = cv2.imread(face1_path)
+        img2 = cv2.imread(face2_path)
+
+        if img1 is None or img2 is None:
+            logger.error("verify_faces: could not read one or both image files.")
+            return False
+
+        faces1 = _insightface_app.get(img1)
+        faces2 = _insightface_app.get(img2)
+
+        if not faces1:
+            logger.warning("verify_faces: no face detected in document image.")
+            return False
+        if not faces2:
+            logger.warning("verify_faces: no face detected in live face image.")
+            return False
+
+        # Use the highest-confidence face from each image.
+        emb1 = faces1[0].normed_embedding
+        emb2 = faces2[0].normed_embedding
+
+        # Cosine similarity on L2-normalised embeddings = dot product.
+        import numpy as np
+        similarity = float(np.dot(emb1, emb2))
+
+        is_same = similarity >= threshold
 
         logger.info(
-            f"ArcFace | Distance: {distance:.4f} | "
-            f"Model threshold: {threshold:.4f} | Model verified: {model_verified} | "
-            f"Strict threshold: {STRICT_THRESHOLD} | Final verdict: {is_same}"
+            f"InsightFace ArcFace | Similarity: {similarity:.4f} | "
+            f"Threshold: {threshold:.4f} | Verified: {is_same}"
         )
-
-        if model_verified and not is_same:
-            logger.warning(
-                f"Face rejected by strict threshold: distance {distance:.4f} > {STRICT_THRESHOLD}. "
-                f"Model said pass but our stricter check says fail."
-            )
-
         return is_same
 
-    except ValueError as e:
-        # DeepFace raises ValueError when no face is detected (enforce_detection=True)
-        err_str = str(e).lower()
-        if 'face' in err_str or 'detect' in err_str:
-            logger.warning(f"No face detected in one or both images: {e}")
-        else:
-            logger.error(f"DeepFace ValueError: {e}", exc_info=True)
-        return False
-
     except Exception as e:
-        logger.error(f"DeepFace error during verification: {e}", exc_info=True)
+        logger.error(f"InsightFace verification error: {e}", exc_info=True)
         return False
 
 
@@ -1505,7 +1515,7 @@ def predict_document(request):
 
         back_bytes = back_document.read()
         if back_bytes:
-            # Write both images to temp files for DeepFace comparison
+            # Write both images to temp files for InsightFace comparison
             front_tmp = None
             back_tmp  = None
             try:
@@ -1541,7 +1551,7 @@ def predict_document(request):
 
             except Exception as e:
                 logger.warning(f"[Gate 0] Front/back face check failed with exception: {e} — continuing")
-                # If DeepFace couldn't detect a face (e.g. back has no readable photo),
+                # If InsightFace couldn't detect a face (e.g. back has no readable photo),
                 # log the warning but don't block — some ID backs don't have a clear face
             finally:
                 if front_tmp and os.path.exists(front_tmp): os.unlink(front_tmp)
