@@ -9,6 +9,6 @@ nixPkgs = [
   "glib",
   "zlib",
   "libjpeg",
-  "libSM",
-  "libXext",
+  "xorg.libSM",
+  "xorg.libXext",
 ]
