@@ -62,15 +62,16 @@
         /* ── Progress overlay ──────────────────────────────────── */
         #progress-overlay {
             display: none;
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(10, 15, 40, 0.92);
-            z-index: 99999 !important;
-            align-items: center;
-            justify-content: center;
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            background: rgba(5, 10, 30, 0.96) !important;
+            z-index: 999999 !important;
+            align-items: center !important;
+            justify-content: center !important;
+            flex-direction: column;
         }
         #progress-overlay.active {
             display: flex !important;
@@ -201,7 +202,7 @@
 
                 <div id="form-messages" class="alert" style="display:none; margin-bottom: 15px;"></div>
 
-                <button type="submit" class="btn success-btn submit-btn" data-default-html='Submit &amp; Certify <i class="fas fa-upload"></i>'>
+                <button type="submit" id="submit-btn" class="btn success-btn submit-btn" data-default-html='Submit &amp; Certify <i class="fas fa-upload"></i>'>
                     Submit &amp; Certify <i class="fas fa-upload"></i>
                 </button>
 
@@ -228,7 +229,8 @@
     </div>
 </section>
 
-<!-- ── Progress overlay ─────────────────────────────────────────── -->
+<!-- ── Progress overlay — appended to <body> by JS to escape stacking contexts ── -->
+<template id="progress-overlay-tpl">
 <div id="progress-overlay">
     <div class="progress-modal">
         <h3>Verifying Your Document</h3>
@@ -280,6 +282,7 @@
         <div class="p-bar-label" id="p-bar-label">Starting…</div>
     </div>
 </div>
+</template>
 {% endblock %}
 
 {% block extra_js %}
@@ -319,6 +322,14 @@
     } catch (err) {
         console.error('Could not load stamp addresses:', err);
         select.innerHTML = '<option value="" disabled selected>Could not load offices</option>';
+    }
+})();
+
+/* ── Mount overlay directly on <body> so it escapes all stacking contexts ── */
+(function mountOverlay() {
+    const tpl = document.getElementById('progress-overlay-tpl');
+    if (tpl) {
+        document.body.appendChild(tpl.content.cloneNode(true));
     }
 })();
 
@@ -415,6 +426,13 @@ document.addEventListener('DOMContentLoaded', () => {
     form.addEventListener('submit', async function(e) {
         e.preventDefault();
 
+        // Button → spinner
+        const btn = document.getElementById('submit-btn');
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-circle-notch p-spin"></i> Processing…';
+        }
+
         showOverlay();
         startProgressAnimation();
 
@@ -463,6 +481,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 setTimeout(() => {
                     hideOverlay();
                     showFormError(msg);
+                    // Reset button
+                    if (btn) { btn.disabled = false; btn.innerHTML = 'Submit &amp; Certify <i class="fas fa-upload"></i>'; }
                 }, 1200);
             }
 
@@ -471,6 +491,7 @@ document.addEventListener('DOMContentLoaded', () => {
             setTimeout(() => {
                 hideOverlay();
                 showFormError('A network error occurred. Please check your connection and try again.');
+                if (btn) { btn.disabled = false; btn.innerHTML = 'Submit &amp; Certify <i class="fas fa-upload"></i>'; }
             }, 1000);
         }
     });
