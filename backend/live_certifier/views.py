@@ -5,6 +5,7 @@ import base64
 from pathlib import Path
 import re
 import tempfile
+import threading
 import uuid
 
 import cv2
@@ -13,7 +14,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.paginator import Paginator
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.db.models.functions import TruncDate
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse, FileResponse
 from django.shortcuts import render
@@ -22,6 +23,7 @@ from datetime import date, datetime, timedelta
 
 # InsightFace app singleton — loaded lazily on first verify_faces() call.
 _insightface_app = None
+_insightface_lock = threading.Lock()
 
 # DeepFace replaced by InsightFace — no TensorFlow dependency.
 from django.conf import settings
@@ -174,37 +176,6 @@ def _open_doc_image(path):
     except Exception as e:
         logger.error(f"Could not open image {path}: {e}", exc_info=True)
         return None
-    """
-    Removes the white/near-white background from a stamp image, returning
-    an RGBA image where the background is transparent and only the ink remains.
-    This allows the stamp to be overlaid on a document without hiding content.
-    """
-    import numpy as np
-
-    stamp_rgba = stamp_pil.convert("RGBA")
-    data = np.array(stamp_rgba, dtype=np.float32)
-
-    r, g, b, a = data[:,:,0], data[:,:,1], data[:,:,2], data[:,:,3]
-
-    # Pixels are "background" if they are bright (white/near-white) AND low-saturation
-    brightness   = (r + g + b) / 3.0
-    max_channel  = np.maximum(np.maximum(r, g), b)
-    min_channel  = np.minimum(np.minimum(r, g), b)
-    saturation   = np.where(max_channel > 0, (max_channel - min_channel) / max_channel, 0)
-
-    # Threshold: bright AND unsaturated → transparent
-    is_background = (brightness > 200) & (saturation < 0.25)
-
-    # Smooth the edge: partially transparent pixels near the border
-    alpha = np.where(is_background, 0, 255).astype(np.uint8)
-
-    # Soften the transition — pixels between 170-200 brightness get partial alpha
-    partial = (brightness >= 170) & (brightness <= 200) & (saturation < 0.25)
-    alpha[partial] = ((brightness[partial] - 170) / 30.0 * 255).astype(np.uint8)
-    alpha[partial] = 255 - alpha[partial]
-
-    data[:,:,3] = alpha
-    return Image.fromarray(data.astype(np.uint8), "RGBA")
 
 
 # A4 dimensions in pixels at 150 DPI — good quality, reasonable file size
@@ -419,21 +390,24 @@ def _merge_card_layout(doc_front_path, stamp_raw, doc_back_path, document_type):
 
 def _save_as_pdf(image_rgb, document_type):
     """Saves a PIL RGB image as a PDF and returns the output path."""
-    temp_image_path = tempfile.mktemp(suffix='.jpg', dir=settings.MEDIA_ROOT)
-    image_rgb.save(temp_image_path, quality=92)
+    with tempfile.NamedTemporaryFile(delete=False, suffix='.jpg', dir=settings.MEDIA_ROOT) as f:
+        temp_image_path = f.name
 
-    pdf = FPDF()
-    pdf.add_page()
-    pdf_w = 190
-    pdf_h = (image_rgb.height / image_rgb.width) * pdf_w
-    pdf.image(temp_image_path, x=10, y=10, w=pdf_w, h=pdf_h)
+    try:
+        image_rgb.save(temp_image_path, quality=92)
 
-    timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
-    output_path = os.path.join(settings.MEDIA_ROOT, f"certified_{document_type}_{timestamp}.pdf")
-    pdf.output(output_path)
+        pdf = FPDF()
+        pdf.add_page()
+        pdf_w = 190
+        pdf_h = (image_rgb.height / image_rgb.width) * pdf_w
+        pdf.image(temp_image_path, x=10, y=10, w=pdf_w, h=pdf_h)
 
-    if os.path.exists(temp_image_path):
-        os.remove(temp_image_path)
+        timestamp = datetime.now().strftime('%Y%m%d%H%M%S')
+        output_path = os.path.join(settings.MEDIA_ROOT, f"certified_{document_type}_{timestamp}.pdf")
+        pdf.output(output_path)
+    finally:
+        if os.path.exists(temp_image_path):
+            os.remove(temp_image_path)
 
     logger.info(f"PDF created: {output_path}")
     return output_path
@@ -444,7 +418,8 @@ def modify_stamp_date(original_stamp_path):
     Finds the date on the stamp using OCR (as separate word tokens — day, month, year)
     and replaces it with today's date, preserving the exact position and size on the stamp.
     """
-    MODIFIED_STAMP_PATH = tempfile.mktemp(suffix='.jpg', dir=settings.MEDIA_ROOT)
+    with tempfile.NamedTemporaryFile(delete=False, suffix='.jpg', dir=settings.MEDIA_ROOT) as f:
+        MODIFIED_STAMP_PATH = f.name
 
     MONTHS = {'JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'}
 
@@ -655,24 +630,54 @@ def verify(request):
             status=status.HTTP_404_NOT_FOUND,
         )
 
-    doc_front_path = audit_record.document_file.path
+    doc_front_path = None
+    _doc_front_tmp = None
+    try:
+        storage = VerifiedDocument._meta.get_field('document_file').storage
+        ext = os.path.splitext(audit_record.document_file.name)[1] or '.jpg'
+        content = storage.open(audit_record.document_file.name, 'rb')
+        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
+            tmp.write(content.read())
+            doc_front_path = tmp.name
+            _doc_front_tmp = tmp.name
+    except Exception as e:
+        logger.error(f"Could not download document_file for verification: {e}", exc_info=True)
+        return Response({"message": "❌ Could not retrieve document from storage."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     doc_back_path = None
+    _doc_back_tmp = None
     if document_type in ["ID Card", "Drivers License"] and uploaded_back_file_url:
         from urllib.parse import unquote as _unquote
         back_lookup = 'verified_documents/' + _unquote(os.path.basename(uploaded_back_file_url))
         try:
-            doc_back_path = VerifiedDocument.objects.get(document_file=back_lookup).document_file.path
+            back_record = VerifiedDocument.objects.get(document_file=back_lookup)
+            back_ext = os.path.splitext(back_record.document_file.name)[1] or '.jpg'
+            back_content = storage.open(back_record.document_file.name, 'rb')
+            with tempfile.NamedTemporaryFile(delete=False, suffix=back_ext) as tmp:
+                tmp.write(back_content.read())
+                doc_back_path = tmp.name
+                _doc_back_tmp = tmp.name
         except VerifiedDocument.DoesNotExist:
             logger.warning("Back document record not found. Skipping.")
+        except Exception as e:
+            logger.warning(f"Could not download back document: {e}")
 
     # Determine which file to use for face recognition:
     # - For ID documents: the document itself (has the person's photo)
     # - For certificates: the supporting ID document stored at upload time
+    face_photo_path = doc_front_path
+    id_ocr_path = doc_front_path
+    _face_photo_tmp = None
     if audit_record.face_verification_file and audit_record.face_verification_file.name:
         try:
-            face_photo_path = audit_record.face_verification_file.path
-            id_ocr_path = face_photo_path
+            fv_storage = VerifiedDocument._meta.get_field('face_verification_file').storage
+            fv_ext = os.path.splitext(audit_record.face_verification_file.name)[1] or '.jpg'
+            fv_content = fv_storage.open(audit_record.face_verification_file.name, 'rb')
+            with tempfile.NamedTemporaryFile(delete=False, suffix=fv_ext) as tmp:
+                tmp.write(fv_content.read())
+                face_photo_path = tmp.name
+                id_ocr_path = tmp.name
+                _face_photo_tmp = tmp.name
             logger.info(f"[Gate 3] Using supporting ID for face verification: {face_photo_path}")
         except Exception:
             face_photo_path = doc_front_path
@@ -685,10 +690,20 @@ def verify(request):
             fv_lookup = 'verified_documents/' + _unquote2(os.path.basename(face_ver_url))
             try:
                 fv_record = VerifiedDocument.objects.get(document_file=fv_lookup)
-                face_photo_path = fv_record.document_file.path
-                id_ocr_path = face_photo_path
+                fv2_storage = VerifiedDocument._meta.get_field('document_file').storage
+                fv2_ext = os.path.splitext(fv_record.document_file.name)[1] or '.jpg'
+                fv2_content = fv2_storage.open(fv_record.document_file.name, 'rb')
+                with tempfile.NamedTemporaryFile(delete=False, suffix=fv2_ext) as tmp:
+                    tmp.write(fv2_content.read())
+                    face_photo_path = tmp.name
+                    id_ocr_path = tmp.name
+                    _face_photo_tmp = tmp.name
                 logger.info(f"[Gate 3] Using client-supplied face file: {face_photo_path}")
             except VerifiedDocument.DoesNotExist:
+                face_photo_path = doc_front_path
+                id_ocr_path = doc_front_path
+            except Exception as e:
+                logger.warning(f"Could not download face_verification_url file: {e}")
                 face_photo_path = doc_front_path
                 id_ocr_path = doc_front_path
         else:
@@ -716,9 +731,9 @@ def verify(request):
         return Response(
             {
                 "message": (
-                    f"❌ ID Mismatch: The ID on the document now ({server_extracted_id}) "
+                    f"❌ ID Mismatch: The ID on the document now ({_mask_id(str(server_extracted_id))}) "
                     f"does not match the ID recorded when the document was uploaded "
-                    f"({audit_record.extracted_id_number}). "
+                    f"({_mask_id(str(audit_record.extracted_id_number))}). "
                     "This document may have been swapped. Certification denied."
                 )
             },
@@ -726,6 +741,11 @@ def verify(request):
         )
     temp_live_face_path = None
     try:
+        # 6.3 — Validate live_face before writing to disk
+        valid_live, err_live = validate_upload(live_face_file, ['image/jpeg', 'image/png', 'image/webp'], 5)
+        if not valid_live:
+            return Response({"message": f"❌ Live face image invalid: {err_live}"}, status=status.HTTP_400_BAD_REQUEST)
+
         with tempfile.NamedTemporaryFile(delete=False, suffix='.jpg') as temp_live_face:
             for chunk in live_face_file.chunks():
                 temp_live_face.write(chunk)
@@ -737,7 +757,13 @@ def verify(request):
         if verification_result:
             audit_record.is_verified = True
 
-            stamp_path = get_default_stamp_path(stamp_id=audit_record.stamp_document_id or stamp_id)
+            # 1.6 — Use only the stamp from the audit record; never trust caller-supplied stamp_id.
+            if audit_record.stamp_document_id:
+                stamp_path = get_default_stamp_path(stamp_id=audit_record.stamp_document_id)
+            else:
+                # Fall back to the latest stamp in the DB (not user-supplied).
+                latest = StampDocument.objects.order_by('-uploaded_at').first()
+                stamp_path = get_default_stamp_path(stamp_id=latest.id if latest else None)
             if not stamp_path or not os.path.exists(stamp_path):
                 return Response(
                     {"message": "❌ No stamp found in the system. An admin must upload a stamp at /dashboard/ before documents can be certified."},
@@ -745,9 +771,13 @@ def verify(request):
                 )
 
             modified_stamp_path = modify_stamp_date(stamp_path)
-            output_pdf_path = merge_images_with_custom_layout(
-                doc_front_path, modified_stamp_path, doc_back_path, document_type
-            )
+            try:
+                output_pdf_path = merge_images_with_custom_layout(
+                    doc_front_path, modified_stamp_path, doc_back_path, document_type
+                )
+            finally:
+                if modified_stamp_path and modified_stamp_path != stamp_path and os.path.exists(modified_stamp_path):
+                    os.remove(modified_stamp_path)
 
             if not output_pdf_path:
                 # Check if the failure is due to missing poppler
@@ -772,8 +802,6 @@ def verify(request):
             message = "✅ Verification Successful! Certified PDF created."
             response_status = status.HTTP_200_OK
 
-            if modified_stamp_path and os.path.exists(modified_stamp_path):
-                os.remove(modified_stamp_path)
             if os.path.exists(output_pdf_path):
                 os.remove(output_pdf_path)
 
@@ -797,13 +825,19 @@ def verify(request):
     except Exception as e:
         logger.error(f"An error occurred during verification: {e}", exc_info=True)
         return Response(
-            {"message": f"An unexpected error occurred: {str(e)}"},
+            {"message": "An unexpected error occurred. Please try again."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
     finally:
         if temp_live_face_path and os.path.exists(temp_live_face_path):
             os.unlink(temp_live_face_path)
+        for _tmp in (_doc_front_tmp, _doc_back_tmp, _face_photo_tmp):
+            if _tmp and os.path.exists(_tmp):
+                try:
+                    os.unlink(_tmp)
+                except OSError:
+                    pass
 
 
 # ---------------------------------------------------------------------------
@@ -1290,7 +1324,7 @@ def verify_faces(face1_path, face2_path, threshold=0.45):
     threshold — cosine similarity minimum to accept as the same person.
       InsightFace returns similarity (higher = more similar), unlike DeepFace
       which returns distance (lower = more similar).
-      Default 0.35 is strict for live-face vs ID document.
+      Default 0.45 is strict for live-face vs ID document.
       Pass 0.30 for card-vs-card comparisons (both printed photos).
 
     Returns False if no face is detected in either image.
@@ -1302,13 +1336,15 @@ def verify_faces(face1_path, face2_path, threshold=0.45):
     # Module-level singleton so the ONNX models load once per process.
     global _insightface_app
     if _insightface_app is None:
-        logger.info("Loading InsightFace buffalo_sc model (first request)...")
-        _insightface_app = FaceAnalysis(
-            name='buffalo_sc',
-            providers=['CPUExecutionProvider'],
-        )
-        _insightface_app.prepare(ctx_id=0, det_size=(640, 640))
-        logger.info("InsightFace model loaded.")
+        with _insightface_lock:
+            if _insightface_app is None:
+                logger.info("Loading InsightFace buffalo_sc model (first request)...")
+                _insightface_app = FaceAnalysis(
+                    name='buffalo_sc',
+                    providers=['CPUExecutionProvider'],
+                )
+                _insightface_app.prepare(ctx_id=0, det_size=(640, 640))
+                logger.info("InsightFace model loaded.")
 
     try:
         logger.info(f"Starting face verification: doc={face1_path}, live={face2_path}")
@@ -1711,8 +1747,8 @@ def predict_document(request):
                     {
                         "error": (
                             f"❌ ID number mismatch.\n\n"
-                            f"The ID number on your {document_type} ({cert_id}) "
-                            f"does not match the ID number on your ID Card/Book ({id_from_id_card}).\n\n"
+                            f"The ID number on your {document_type} ({_mask_id(str(cert_id))}) "
+                            f"does not match the ID number on your ID Card/Book ({_mask_id(str(id_from_id_card))}).\n\n"
                             f"This certificate does not belong to the uploaded ID document. "
                             f"Certification denied."
                         )
@@ -1868,7 +1904,7 @@ def upload_stamp(request):
     except Exception as e:
         logger.error(f"Failed to upload stamp: {e}", exc_info=True)
         return Response(
-            {"message": f"❌ Failed to upload stamp: {e}"},
+            {"message": "❌ Failed to upload stamp. Please try again."},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
@@ -1881,11 +1917,18 @@ def upload_stamp(request):
 @staff_member_required
 def dashboard(request):
     """Renders the dashboard with real data and audit reports."""
-    total_docs_uploaded = VerifiedDocument.objects.count()
-    total_successful_predictions = VerifiedDocument.objects.filter(prediction_status='correct').count()
-    total_unsuccessful_predictions = VerifiedDocument.objects.filter(prediction_status='incorrect').count()
-    total_certified_docs = VerifiedDocument.objects.filter(is_verified=True).count()
-    total_failed_verifications = VerifiedDocument.objects.filter(is_verified=False).count()
+    stats = VerifiedDocument.objects.aggregate(
+        total_docs_uploaded=Count('id'),
+        total_successful_predictions=Count('id', filter=Q(prediction_status='correct')),
+        total_unsuccessful_predictions=Count('id', filter=Q(prediction_status='incorrect')),
+        total_certified_docs=Count('id', filter=Q(is_verified=True)),
+        total_failed_verifications=Count('id', filter=Q(is_verified=False)),
+    )
+    total_docs_uploaded = stats['total_docs_uploaded']
+    total_successful_predictions = stats['total_successful_predictions']
+    total_unsuccessful_predictions = stats['total_unsuccessful_predictions']
+    total_certified_docs = stats['total_certified_docs']
+    total_failed_verifications = stats['total_failed_verifications']
 
     total_verifications = total_certified_docs + total_failed_verifications
     success_rate = (total_certified_docs / total_verifications) * 100 if total_verifications > 0 else 0
@@ -1947,7 +1990,7 @@ def dashboard(request):
 @staff_member_required
 def generate_audit_pdf(request):
     """Generates a PDF report of all certified documents."""
-    audit_reports = VerifiedDocument.objects.all().order_by('-verification_date')
+    audit_reports = VerifiedDocument.objects.all().order_by('-verification_date')[:1000]
 
     # xhtml2pdf cannot load images via file:// URIs — embed the logo as a
     # base64 data URI so it renders correctly regardless of environment.
@@ -1971,7 +2014,7 @@ def generate_audit_pdf(request):
     pisa_status = pisa.CreatePDF(html, dest=response)
 
     if pisa_status.err:
-        return HttpResponse('We had some errors <pre>' + html + '</pre>')
+        return HttpResponse('PDF generation failed. Please try again.', status=500)
     return response
 
 
@@ -2046,9 +2089,9 @@ def stamp_addresses(request):
     stamps = StampDocument.objects.exclude(stamp='').order_by('province', 'municipality')
     data = []
     for s in stamps:
-        # Only include stamps whose file actually exists on disk
+        # Only include stamps that have a name stored in the DB
         try:
-            if s.stamp and s.stamp.name and os.path.exists(s.stamp.path):
+            if s.stamp and s.stamp.name:
                 data.append({
                     'id': s.id,
                     'country':      s.country,

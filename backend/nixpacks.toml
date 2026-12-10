@@ -7,4 +7,8 @@ nixPkgs = [
   "poppler_utils",
   "libGL",
   "glib",
+  "zlib",
+  "libjpeg",
+  "libSM",
+  "libXext",
 ]

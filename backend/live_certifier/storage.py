@@ -11,6 +11,7 @@ the fallback path using Django's default FileSystemStorage.
 
 import mimetypes
 import os
+import threading
 
 from cryptography.fernet import InvalidToken
 from django.conf import settings
@@ -18,8 +19,12 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage, Storage
 from django.utils.deconstruct import deconstructible
 from google.api_core import retry as api_retry
+from google.api_core import exceptions as google_exceptions
 
 from live_certifier.encryption import decrypt_bytes, encrypt_bytes
+
+
+_firebase_lock = threading.Lock()
 
 
 def _get_firebase_bucket():
@@ -29,30 +34,31 @@ def _get_firebase_bucket():
     from firebase_admin import credentials, storage as fb_storage
 
     app_name = 'live_certifier_storage'
-    try:
-        app = firebase_admin.get_app(app_name)
-    except ValueError:
-        # Support three ways to supply credentials:
-        # 1. FIREBASE_CREDENTIALS_JSON — the full JSON string as an env var (Railway option B)
-        # 2. FIREBASE_CREDENTIALS_PATH — path to the JSON file on disk
-        # 3. Fallback — live-certifier-firebase.json next to manage.py (local dev)
-        cred_json = os.environ.get('FIREBASE_CREDENTIALS_JSON', '')
-        if cred_json.strip().startswith('{'):
-            cred = credentials.Certificate(json.loads(cred_json))
-        else:
-            cred_path = os.environ.get(
-                'FIREBASE_CREDENTIALS_PATH',
-                os.path.join(settings.BASE_DIR, 'live-certifier-firebase.json'),
+    with _firebase_lock:
+        try:
+            app = firebase_admin.get_app(app_name)
+        except ValueError:
+            # Support three ways to supply credentials:
+            # 1. FIREBASE_CREDENTIALS_JSON — the full JSON string as an env var (Railway option B)
+            # 2. FIREBASE_CREDENTIALS_PATH — path to the JSON file on disk
+            # 3. Fallback — live-certifier-firebase.json next to manage.py (local dev)
+            cred_json = os.environ.get('FIREBASE_CREDENTIALS_JSON', '')
+            if cred_json.strip().startswith('{'):
+                cred = credentials.Certificate(json.loads(cred_json))
+            else:
+                cred_path = os.environ.get(
+                    'FIREBASE_CREDENTIALS_PATH',
+                    os.path.join(settings.BASE_DIR, 'live-certifier-firebase.json'),
+                )
+                cred = credentials.Certificate(cred_path)
+            app = firebase_admin.initialize_app(
+                cred,
+                {'storageBucket': os.environ.get(
+                    'FIREBASE_STORAGE_BUCKET',
+                    'live-certifier.firebasestorage.app',
+                )},
+                name=app_name,
             )
-            cred = credentials.Certificate(cred_path)
-        app = firebase_admin.initialize_app(
-            cred,
-            {'storageBucket': os.environ.get(
-                'FIREBASE_STORAGE_BUCKET',
-                'live-certifier.firebasestorage.app',
-            )},
-            name=app_name,
-        )
     return fb_storage.bucket(app=app)
 
 
@@ -118,7 +124,7 @@ class EncryptedFirebaseStorage(Storage):
 
         try:
             encrypted = blob.download_as_bytes(timeout=self._TIMEOUT)
-        except Exception:
+        except google_exceptions.NotFound:
             # Blob not in Firebase — try local disk for pre-Firebase files.
             try:
                 f = self._local_fallback._open(name, mode)

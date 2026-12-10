@@ -25,23 +25,23 @@ def get_fernet(key_env_var: str) -> Fernet:
     if raw_key:
         return Fernet(raw_key.encode() if isinstance(raw_key, str) else raw_key)
 
-    env = os.environ.get('DJANGO_ENV', 'development')
-    if env == 'production':
-        raise RuntimeError(
-            f"[encryption] Required environment variable '{key_env_var}' is not set. "
-            "Run 'python manage.py generate_encryption_keys' to generate keys and add "
-            "them to your Railway environment variables."
+    env = os.environ.get('DJANGO_ENV', '')
+    if env == 'development':
+        # Development fallback — generate a throwaway key so the app still starts.
+        new_key = Fernet.generate_key()
+        warnings.warn(
+            f"[encryption] '{key_env_var}' is not set. Generated a temporary key for this "
+            "process only. Data encrypted now will NOT be readable after a restart. "
+            "Run 'python manage.py generate_encryption_keys' and set the variable.",
+            stacklevel=2,
         )
+        return Fernet(new_key)
 
-    # Development fallback — generate a throwaway key so the app still starts.
-    new_key = Fernet.generate_key()
-    warnings.warn(
-        f"[encryption] '{key_env_var}' is not set. Generated a temporary key for this "
-        "process only. Data encrypted now will NOT be readable after a restart. "
-        "Run 'python manage.py generate_encryption_keys' and set the variable.",
-        stacklevel=2,
+    raise RuntimeError(
+        f"[encryption] Required environment variable '{key_env_var}' is not set. "
+        "Run 'python manage.py generate_encryption_keys' to generate keys and add "
+        "them to your Railway environment variables."
     )
-    return Fernet(new_key)
 
 
 # Module-level singletons — imported by storage.py and models.py

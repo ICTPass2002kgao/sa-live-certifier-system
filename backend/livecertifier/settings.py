@@ -29,7 +29,7 @@ if _env_file.exists():
 # Environment variables
 # ---------------------------------------------------------------------------
 DJANGO_ENV = os.environ.get('DJANGO_ENV', 'development')
-DEBUG = os.environ.get('DEBUG', 'True') == 'True'
+DEBUG = os.environ.get('DEBUG', 'False') == 'True'
 
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY')
 if not SECRET_KEY:
@@ -173,8 +173,10 @@ if DJANGO_ENV == 'production':
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = 31536000
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
     X_FRAME_OPTIONS = 'DENY'
     SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 # ---------------------------------------------------------------------------
 # Django REST Framework
@@ -199,11 +201,19 @@ REST_FRAMEWORK = {
 # In production set CORS_ALLOWED_ORIGINS in the environment instead.
 _cors_origins_env = os.environ.get('CORS_ALLOWED_ORIGINS', '')
 
-if DJANGO_ENV == 'production' and _cors_origins_env:
-    CORS_ALLOWED_ORIGINS = [
-        o.strip() for o in _cors_origins_env.split(',') if o.strip()
-    ]
-    CORS_ALLOW_ALL_ORIGINS = False
+if DJANGO_ENV == 'production':
+    if _cors_origins_env:
+        CORS_ALLOWED_ORIGINS = [
+            o.strip() for o in _cors_origins_env.split(',') if o.strip()
+        ]
+        CORS_ALLOW_ALL_ORIGINS = False
+    else:
+        import warnings as _warnings
+        _warnings.warn(
+            "CORS_ALLOWED_ORIGINS is not set in production — CORS is DISABLED (all origins blocked)."
+        )
+        CORS_ALLOW_ALL_ORIGINS = False
+        CORS_ALLOWED_ORIGINS = []
 else:
     # Development: allow everything
     CORS_ALLOW_ALL_ORIGINS = True

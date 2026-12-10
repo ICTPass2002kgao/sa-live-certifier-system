@@ -1,8 +1,12 @@
+import logging
+
 from django.db import models
 from django.contrib.auth.models import User
 
 from live_certifier.encryption import decrypt_str, encrypt_str
 from live_certifier.storage import EncryptedFirebaseStorage
+
+logger = logging.getLogger('live_certifier')
 
 
 class EncryptedCharField(models.CharField):
@@ -10,6 +14,11 @@ class EncryptedCharField(models.CharField):
 
     The underlying column stores Fernet-encrypted, base64-encoded ciphertext.
     max_length is fixed at 512 to accommodate the ciphertext overhead.
+
+    WARNING: These fields cannot be used in ORM filter/exclude/get queries.
+    Fernet encryption is non-deterministic — the same plaintext produces a
+    different ciphertext on every write, so an encrypted query value will never
+    match any stored row.
     """
 
     def __init__(self, *args, **kwargs):
@@ -23,6 +32,9 @@ class EncryptedCharField(models.CharField):
             return decrypt_str(value)
         except Exception:
             # Return raw value if it cannot be decrypted (e.g. legacy plaintext).
+            logger.warning(
+                "EncryptedCharField decryption failed — returning raw value. Check FIELD_ENCRYPTION_KEY."
+            )
             return value
 
     def get_prep_value(self, value):
@@ -78,8 +90,14 @@ class VerifiedDocument(models.Model):
     verification_date    = models.DateTimeField(auto_now_add=True)
     is_verified          = models.BooleanField(default=False)
     prediction_status    = models.CharField(max_length=20, default='unknown')
-    delivery_email       = EncryptedCharField(null=True, blank=True)
-    extracted_id_number  = EncryptedCharField(null=True, blank=True)
+    delivery_email       = EncryptedCharField(
+        null=True, blank=True,
+        help_text="Encrypted. Cannot be used in ORM filter/exclude/get queries.",
+    )
+    extracted_id_number  = EncryptedCharField(
+        null=True, blank=True,
+        help_text="Encrypted. Cannot be used in ORM filter/exclude/get queries.",
+    )
     face_verification_file = models.FileField(
         upload_to='verified_documents/', null=True, blank=True,
         help_text="File used for face recognition. Set to supporting ID for certificates.",

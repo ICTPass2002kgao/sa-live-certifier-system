@@ -48,9 +48,21 @@ def _load_session():
         try:
             from live_certifier.storage import _get_firebase_bucket
             logger.info('Downloading ONNX model from Firebase Storage...')
+            tmp_path = LOCAL_CACHE_PATH + '.tmp'
             _get_firebase_bucket().blob(MODEL_FIREBASE_PATH).download_to_filename(
-                LOCAL_CACHE_PATH, timeout=120
+                tmp_path, timeout=120
             )
+            # Validate the download by loading it as an ONNX session before promoting.
+            try:
+                ort.InferenceSession(tmp_path, providers=['CPUExecutionProvider'])
+            except Exception as val_err:
+                logger.error('Downloaded model failed integrity check: %s', val_err)
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+                raise RuntimeError('Model download failed integrity check') from val_err
+            os.replace(tmp_path, LOCAL_CACHE_PATH)
             cached_size = os.path.getsize(LOCAL_CACHE_PATH)
             logger.info('Downloaded ONNX model to %s (%d bytes)', LOCAL_CACHE_PATH, cached_size)
             logger.info('ONNX model downloaded successfully.')
