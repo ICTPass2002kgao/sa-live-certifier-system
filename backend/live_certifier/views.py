@@ -761,23 +761,28 @@ def verify(request):
             if audit_record.stamp_document_id:
                 stamp_path = get_default_stamp_path(stamp_id=audit_record.stamp_document_id)
             else:
-                # Fall back to the latest stamp in the DB (not user-supplied).
                 latest = StampDocument.objects.order_by('-uploaded_at').first()
                 stamp_path = get_default_stamp_path(stamp_id=latest.id if latest else None)
-            if not stamp_path or not os.path.exists(stamp_path):
+
+            if not stamp_path:
                 return Response(
                     {"message": "❌ No stamp found in the system. An admin must upload a stamp at /dashboard/ before documents can be certified."},
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 )
 
-            modified_stamp_path = modify_stamp_date(stamp_path)
             try:
-                output_pdf_path = merge_images_with_custom_layout(
-                    doc_front_path, modified_stamp_path, doc_back_path, document_type
-                )
+                modified_stamp_path = modify_stamp_date(stamp_path)
+                try:
+                    output_pdf_path = merge_images_with_custom_layout(
+                        doc_front_path, modified_stamp_path, doc_back_path, document_type
+                    )
+                finally:
+                    if modified_stamp_path and modified_stamp_path != stamp_path and os.path.exists(modified_stamp_path):
+                        os.remove(modified_stamp_path)
             finally:
-                if modified_stamp_path and modified_stamp_path != stamp_path and os.path.exists(modified_stamp_path):
-                    os.remove(modified_stamp_path)
+                # Clean up the temp file downloaded from Firebase
+                if stamp_path and os.path.exists(stamp_path):
+                    os.remove(stamp_path)
 
             if not output_pdf_path:
                 # Check if the failure is due to missing poppler
@@ -846,46 +851,48 @@ def verify(request):
 
 def get_default_stamp_path(stamp_id=None):
     """
-    Returns the path of a valid stamp image.
-    If stamp_id is provided, returns that specific stamp (selected by the user).
-    Otherwise iterates from newest to oldest and returns the first one on disk.
-    """
-    default_stamp_path = os.path.join(
-        settings.BASE_DIR, 'static', 'stamps', 'default_stamp.jpg'
-    )
+    Downloads a stamp image from Firebase Storage to a local temp file and
+    returns the temp file path. The caller is responsible for deleting it.
 
+    If stamp_id is provided, uses that specific stamp.
+    Otherwise uses the newest stamp in the DB.
+    Returns None if no stamp exists.
+    """
     try:
-        # If the user selected a specific stamp address, use that stamp
+        stamp_storage = StampDocument._meta.get_field('stamp').storage
+
+        def _download_stamp(stamp_obj):
+            """Download stamp from Firebase to a temp file, return the path."""
+            if not stamp_obj.stamp or not stamp_obj.stamp.name:
+                return None
+            try:
+                content = stamp_storage.open(stamp_obj.stamp.name, 'rb')
+                suffix = os.path.splitext(stamp_obj.stamp.name)[-1] or '.jpg'
+                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                    tmp.write(content.read())
+                    return tmp.name
+            except Exception as e:
+                logger.warning(f"Could not download stamp {stamp_obj.id} from storage: {e}")
+                return None
+
+        # Specific stamp requested
         if stamp_id:
             try:
                 stamp = StampDocument.objects.get(id=stamp_id)
-                if stamp.stamp and stamp.stamp.name and os.path.exists(stamp.stamp.path):
-                    return stamp.stamp.path
-                else:
-                    logger.warning(f"Selected stamp {stamp_id} file missing — falling back to latest.")
+                path = _download_stamp(stamp)
+                if path:
+                    return path
+                logger.warning(f"Selected stamp {stamp_id} could not be downloaded — falling back to latest.")
             except StampDocument.DoesNotExist:
                 logger.warning(f"Stamp id={stamp_id} not found — falling back to latest.")
 
-        # Walk from newest to oldest, return the first one that exists on disk
+        # Fall back to newest stamp in DB
         for stamp in StampDocument.objects.order_by('-id'):
-            if stamp.stamp and stamp.stamp.name:
-                try:
-                    path = stamp.stamp.path
-                    if os.path.exists(path):
-                        return path
-                    else:
-                        logger.warning(f"Stamp {stamp.id} file missing on disk: {path}")
-                except Exception:
-                    continue
+            path = _download_stamp(stamp)
+            if path:
+                return path
 
-        # All DB stamps missing — fall back to static default
-        if os.path.exists(default_stamp_path):
-            logger.info("No valid stamp found in database. Using default stamp.")
-            return default_stamp_path
-
-        logger.error(
-            f"No valid stamp found in database and no default stamp at {default_stamp_path}"
-        )
+        logger.error("No valid stamp found in Firebase Storage.")
         return None
 
     except Exception as e:
