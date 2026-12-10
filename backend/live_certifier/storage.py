@@ -24,6 +24,7 @@ from live_certifier.encryption import decrypt_bytes, encrypt_bytes
 
 def _get_firebase_bucket():
     """Return the initialised Firebase Storage bucket (singleton)."""
+    import json
     import firebase_admin
     from firebase_admin import credentials, storage as fb_storage
 
@@ -31,11 +32,19 @@ def _get_firebase_bucket():
     try:
         app = firebase_admin.get_app(app_name)
     except ValueError:
-        cred_path = os.environ.get(
-            'FIREBASE_CREDENTIALS_PATH',
-            os.path.join(settings.BASE_DIR, 'live-certifier-firebase.json'),
-        )
-        cred = credentials.Certificate(cred_path)
+        # Support three ways to supply credentials:
+        # 1. FIREBASE_CREDENTIALS_JSON — the full JSON string as an env var (Railway option B)
+        # 2. FIREBASE_CREDENTIALS_PATH — path to the JSON file on disk
+        # 3. Fallback — live-certifier-firebase.json next to manage.py (local dev)
+        cred_json = os.environ.get('FIREBASE_CREDENTIALS_JSON', '')
+        if cred_json.strip().startswith('{'):
+            cred = credentials.Certificate(json.loads(cred_json))
+        else:
+            cred_path = os.environ.get(
+                'FIREBASE_CREDENTIALS_PATH',
+                os.path.join(settings.BASE_DIR, 'live-certifier-firebase.json'),
+            )
+            cred = credentials.Certificate(cred_path)
         app = firebase_admin.initialize_app(
             cred,
             {'storageBucket': os.environ.get(
