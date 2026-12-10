@@ -294,39 +294,233 @@
         const data = await resp.json();
         const addresses = data.addresses || [];
 
-        select.innerHTML = '';  // clear loading option
+        select.innerHTML = '';
 
         if (addresses.length === 0) {
             const opt = document.createElement('option');
-            opt.value = '';
-            opt.disabled = true;
-            opt.selected = true;
+            opt.value = ''; opt.disabled = true; opt.selected = true;
             opt.textContent = 'No offices available — please contact admin';
             select.appendChild(opt);
             return;
         }
 
         const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.disabled = true;
-        placeholder.selected = true;
+        placeholder.value = ''; placeholder.disabled = true; placeholder.selected = true;
         placeholder.textContent = 'Select certifying office…';
         select.appendChild(placeholder);
 
         addresses.forEach(addr => {
             const opt = document.createElement('option');
             opt.value = addr.id;
-            // Label: Municipality, Province, Postal Code, Country
-            const parts = [addr.municipality, addr.province, addr.postal_code, addr.country]
-                .filter(p => p && p.trim());
+            const parts = [addr.municipality, addr.province, addr.postal_code, addr.country].filter(p => p && p.trim());
             opt.textContent = parts.join(', ');
             select.appendChild(opt);
         });
-
     } catch (err) {
         console.error('Could not load stamp addresses:', err);
         select.innerHTML = '<option value="" disabled selected>Could not load offices</option>';
     }
 })();
+
+/* ── Real-time progress UI ─────────────────────────────────────────── */
+const STEPS = ['ps-upload', 'ps-ai', 'ps-ocr', 'ps-id', 'ps-ready'];
+const BAR_PERCENTS = [10, 35, 60, 80, 100];
+const STEP_DELAYS = [0, 1800, 3800, 5600, 7200]; // ms after submit
+
+let progressTimer = null;
+
+function setStep(id, state) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.remove('waiting', 'active', 'done', 'error');
+    el.classList.add(state);
+    // swap icon to spinner when active, tick when done, x when error
+    const icon = el.querySelector('.p-step-icon i');
+    if (!icon) return;
+    if (state === 'active') {
+        icon.className = 'fas fa-circle-notch p-spin';
+    } else if (state === 'done') {
+        icon.className = 'fas fa-check';
+    } else if (state === 'error') {
+        icon.className = 'fas fa-times';
+    }
+}
+
+function setBar(pct, label) {
+    const fill = document.getElementById('p-bar');
+    const lbl  = document.getElementById('p-bar-label');
+    if (fill) fill.style.width = pct + '%';
+    if (lbl)  lbl.textContent = label;
+}
+
+function showOverlay() {
+    const overlay = document.getElementById('progress-overlay');
+    if (overlay) overlay.classList.add('active');
+}
+
+function hideOverlay() {
+    const overlay = document.getElementById('progress-overlay');
+    if (overlay) overlay.classList.remove('active');
+    clearAllTimers();
+}
+
+function clearAllTimers() {
+    if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; }
+}
+
+function startProgressAnimation() {
+    // Reset all steps to waiting
+    STEPS.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.remove('waiting', 'active', 'done', 'error');
+        el.classList.add('waiting');
+        const icon = el.querySelector('.p-step-icon i');
+        if (icon) {
+            const icons = ['fa-cloud-upload-alt','fa-brain','fa-search','fa-id-card','fa-check-circle'];
+            icon.className = 'fas ' + icons[STEPS.indexOf(id)];
+        }
+    });
+    setBar(0, 'Starting…');
+
+    // Animate each step sequentially
+    STEPS.forEach((id, i) => {
+        // Mark previous done, current active
+        setTimeout(() => {
+            if (i > 0) setStep(STEPS[i - 1], 'done');
+            setStep(id, 'active');
+            setBar(BAR_PERCENTS[i], document.getElementById(id)?.querySelector('.p-step-label')?.textContent + '…');
+        }, STEP_DELAYS[i]);
+    });
+}
+
+function markAllDone() {
+    STEPS.forEach(id => setStep(id, 'done'));
+    setBar(100, 'Complete ✓');
+}
+
+function markStepError(stepIndex, message) {
+    // Mark all steps up to this one as done, this one as error
+    for (let i = 0; i < stepIndex; i++) setStep(STEPS[i], 'done');
+    setStep(STEPS[stepIndex], 'error');
+    // Set bar to partial
+    setBar(BAR_PERCENTS[stepIndex] - 5, message || 'Verification failed');
+}
+
+/* ── Form submit handler ───────────────────────────────────────────── */
+document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('certification-form');
+    if (!form) return;
+
+    form.addEventListener('submit', async function(e) {
+        e.preventDefault();
+
+        showOverlay();
+        startProgressAnimation();
+
+        const formData = new FormData(form);
+        let responseData = null;
+
+        try {
+            const resp = await fetch(form.action, {
+                method: 'POST',
+                body: formData,
+            });
+
+            responseData = await resp.json();
+
+            if (resp.ok) {
+                // All predict steps done
+                markAllDone();
+                setBar(100, 'Redirecting to face verification…');
+
+                // Small delay so user sees 100% before redirect
+                setTimeout(() => {
+                    hideOverlay();
+                    // Redirect to live cam verification
+                    window.location.href = '/live_cam-verification';
+                }, 900);
+
+            } else {
+                // Map error messages to which step failed
+                const msg = responseData?.message || responseData?.error || 'Verification failed.';
+                const msgLower = msg.toLowerCase();
+
+                let failedStep = 0;
+                if (msgLower.includes('type mismatch') || msgLower.includes('ai')) {
+                    failedStep = 1; // AI Classification
+                } else if (msgLower.includes('id') || msgLower.includes('ocr') || msgLower.includes('extract')) {
+                    failedStep = 2; // OCR
+                } else if (msgLower.includes('valid') || msgLower.includes('luhn') || msgLower.includes('invalid id')) {
+                    failedStep = 3; // ID Validation
+                } else {
+                    failedStep = 0; // Upload/unknown
+                }
+
+                markStepError(failedStep, 'Failed');
+
+                // Show error message on the form
+                setTimeout(() => {
+                    hideOverlay();
+                    showFormError(msg);
+                }, 1200);
+            }
+
+        } catch (err) {
+            markStepError(0, 'Network error');
+            setTimeout(() => {
+                hideOverlay();
+                showFormError('A network error occurred. Please check your connection and try again.');
+            }, 1000);
+        }
+    });
+});
+
+function showFormError(message) {
+    const box = document.getElementById('form-messages');
+    if (!box) return;
+    // Strip emoji/markdown for clean display
+    box.textContent = message.replace(/[❌✅⚠️]/g, '').trim();
+    box.className = 'alert alert-danger';
+    box.style.display = 'block';
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+/* ── Document type → show/hide supporting ID field ────────────────── */
+document.addEventListener('DOMContentLoaded', () => {
+    const docType = document.getElementById('document-type');
+    const supportingRow = document.getElementById('id-type-selection');
+    const primaryCard = document.getElementById('primary-upload-card');
+    const primaryLabel = primaryCard?.querySelector('p');
+    const primaryInput = document.getElementById('primary-document-file');
+
+    const CERT_TYPES = ['Matric Certificate', 'Marriage Certificate'];
+
+    function updateUploadUI() {
+        const val = docType?.value;
+        if (supportingRow) supportingRow.style.display = CERT_TYPES.includes(val) ? 'block' : 'none';
+        if (primaryLabel) {
+            if (val === 'ID Book') primaryLabel.textContent = 'Upload Photo Page (Click to select)';
+            else if (val === 'ID Card') primaryLabel.textContent = 'Upload Front of Card (Click to select)';
+            else if (val === 'Drivers License') primaryLabel.textContent = 'Upload Front of Licence (Click to select)';
+            else if (val === 'Sa_Passport') primaryLabel.textContent = 'Upload Photo Page (Click to select)';
+            else if (CERT_TYPES.includes(val)) primaryLabel.textContent = 'Upload Certificate (Click to select)';
+        }
+    }
+
+    docType?.addEventListener('change', updateUploadUI);
+    updateUploadUI();
+
+    // Show file name when selected
+    primaryInput?.addEventListener('change', () => {
+        const card = document.getElementById('primary-upload-card');
+        if (primaryInput.files.length > 0) {
+            card.classList.add('file-selected');
+            if (primaryLabel) primaryLabel.textContent = '✓ ' + primaryInput.files[0].name;
+        } else {
+            card.classList.remove('file-selected');
+        }
+    });
+});
 </script>
 {% endblock %}
