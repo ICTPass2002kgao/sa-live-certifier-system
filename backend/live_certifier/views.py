@@ -453,7 +453,8 @@ def modify_stamp_date(original_stamp_path):
         data = pytesseract.image_to_data(
             pil_thresh,
             output_type=pytesseract.Output.DICT,
-            config='--psm 6 --oem 3'
+            config='--psm 6 --oem 3',
+            timeout=15,
         )
 
         words  = data['text']
@@ -1143,7 +1144,8 @@ def extract_id_number_from_image(image_path: str):
         def _quick_digit_count(img):
             try:
                 t = pytesseract.image_to_string(
-                    img, config='--psm 6 --oem 3 -c tessedit_char_whitelist=0123456789'
+                    img, config='--psm 6 --oem 3 -c tessedit_char_whitelist=0123456789',
+                    timeout=15,
                 )
                 return sum(c.isdigit() for c in t)
             except Exception:
@@ -1174,7 +1176,7 @@ def extract_id_number_from_image(image_path: str):
         for variant_img in image_variants:
             for cfg in configs:
                 try:
-                    txt = pytesseract.image_to_string(variant_img, config=cfg)
+                    txt = pytesseract.image_to_string(variant_img, config=cfg, timeout=15)
                     all_texts.append(txt)
                 except Exception as e:
                     logger.warning(f"Tesseract config {cfg!r} failed: {e}")

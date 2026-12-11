@@ -442,13 +442,16 @@ document.addEventListener('DOMContentLoaded', function () {
                 headers: { 'X-CSRFToken': csrfToken },
                 body: new FormData(form)
             });
-            const data = await resp.json();
+
+            // Safely parse JSON — a 500 may return HTML not JSON
+            let data = {};
+            try { data = await resp.json(); } catch { data = {}; }
 
             if (resp.ok) {
                 snapDone();
                 setTimeout(() => { hideOverlay(); window.location.href = '/live_cam-verification'; }, 800);
             } else {
-                const msg = data?.message || data?.error || 'Verification failed.';
+                const msg = data?.message || data?.error || (resp.status === 500 ? 'Server error. Please try again or contact support.' : 'Verification failed.');
                 const low = msg.toLowerCase();
                 let at = 0;
                 if      (low.includes('type mismatch') || low.includes('document type') || low.includes('ai')) at = 1;

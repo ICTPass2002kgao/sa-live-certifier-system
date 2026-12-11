@@ -2,7 +2,7 @@
 builder = "NIXPACKS"
 
 [deploy]
-startCommand = "python manage.py migrate --noinput && python manage.py collectstatic --noinput && python manage.py upload_model --check-only || echo \"WARNING: model not in Firebase, will download on first request\" && gunicorn livecertifier.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --preload --timeout 120"
+startCommand = "python manage.py migrate --noinput && python manage.py collectstatic --noinput && python manage.py upload_model --check-only || echo \"WARNING: model not in Firebase, will download on first request\" && gunicorn livecertifier.wsgi:application --bind 0.0.0.0:$PORT --workers 1 --preload --timeout 300"
 healthcheckPath = "/admin/login/"
 healthcheckTimeout = 300
 restartPolicyType = "ON_FAILURE"
